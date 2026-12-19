@@ -111,10 +111,10 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    | Reminder fires | Notification `İlaç zamanı`, importance HIGH, channel `medication-reminders` with the default sound, posted at 01:43:00 for a 01:43 plan. |
    | Record a dose offline | Wi-Fi off, `Alındı` shown as `1 bekleyen kayıt` / `Çevrimdışı kaydedildi`. |
    | Survives app termination | `am force-stop`, relaunch: the pending record and the dose card are still there. |
-   | Sync idempotency | Reconnected and synced twice: History shows one `Alındı` and one `-1`; the server holds one allocation for it. |
+   | Repeated sync | Reconnected and synced twice: History shows one `Alındı` and one `-1`; the server holds one allocation for it. This shows a second sync adds nothing; it does not exercise a replay of the same key after a lost response (the outbox row is deleted once acknowledged, so the second sync sent nothing). |
    | Doze | `dumpsys deviceidle force-idle` (state `IDLE`, screen off): the 02:07 reminder posted at 02:07:02. |
    | Reboot | **Failed on this phone.** After `adb reboot` the app was never started and `dumpsys alarm` held no alarm for it; the 01:54 reminder did not fire (nothing by 02:00). Opening the app showed `2 planlı hatırlatıcı` while AlarmManager held none: the screen read the library's own stored list, which a reboot leaves intact. Cause of the missing boot broadcast not yet isolated (EMUI auto-launch is the suspect). |
-   | Permission revoke, time-zone change, DST | Not yet run: changing system settings is done by the owner on the phone. |
+   | Permission revoke, time-zone change, DST, app update | Not yet run: changing system settings is done by the owner on the phone. The Doze run was on API 29, where `SCHEDULE_EXACT_ALARM` does not exist; the inexact-alarm limitation on API 31+ is untested. |
 
    Defects found by the device and fixed:
 
@@ -129,8 +129,12 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      ignores `children`, and `App` held the tab state above it. The tab now lives in a
      `Shell` rendered inside the provider; `shell-structure.test.ts` pins it. Also: a tap on
      Save while the keyboard was open only dismissed the keyboard, so every form needed two
-     taps (`keyboardShouldPersistTaps` on the seven sheets), and the reminders are armed
-     again after an hour (`dueForRearm`, tested) because the phone cannot see its own OS alarms.
+     taps (`keyboardShouldPersistTaps` on the seven sheets).
+   - **Reboot recovery is not fixed.** An hourly re-arm was drafted in PR #71 and withdrawn
+     before merge (2026-12-19 review): on Android 12+ alarms are inexact, so cancelling and
+     re-arming after the nominal minute could drop that day's reminder, and two overlapping
+     reconciles could arm everything twice. It is a Backlog task; rows 28 and 29 stay
+     `DEFERRED` and `mobile-v1.0.1` is not tagged.
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).
 3. **Rotation, when wanted:** re-running the *Apply least privilege* workflow (dispatch

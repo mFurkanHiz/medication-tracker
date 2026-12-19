@@ -21,8 +21,13 @@ import {
  * What the installed `expo-notifications` (57.0.21) handles for us, verified from its
  * Android manifest rather than assumed: it declares `POST_NOTIFICATIONS` and
  * `RECEIVE_BOOT_COMPLETED` and registers a receiver for `BOOT_COMPLETED` and
- * `MY_PACKAGE_REPLACED`, so **scheduled notifications survive a reboot and an app
- * update** without the app doing anything.
+ * `MY_PACKAGE_REPLACED`, so scheduled notifications survive a reboot and an app update
+ * **where the vendor delivers those broadcasts**. On the owner's Huawei (EMUI 12,
+ * 2026-10-12) it did not: after a reboot the app was never started, AlarmManager held no
+ * alarm for it and a due reminder did not fire, while the library's own stored list still
+ * reported them scheduled. Recovering from that is open work, not something this module
+ * does yet; re-arming on a timer was tried and withdrawn because it could cancel a
+ * deferred alarm that had not been delivered yet.
  *
  * What it does **not** handle, and this module therefore must:
  *  - **Time-zone changes.** There is no `TIMEZONE_CHANGED` receiver. A repeating

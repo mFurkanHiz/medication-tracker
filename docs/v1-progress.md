@@ -135,6 +135,17 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      re-arming after the nominal minute could drop that day's reminder, and two overlapping
      reconciles could arm everything twice. It is a Backlog task; rows 28 and 29 stay
      `DEFERRED` and `mobile-v1.0.1` is not tagged.
+   - **Reboot recovery, 2026-12-20 (PR on `device/reboot-recovery`, not merged until it is
+     seen on the phone):** a local native module (`apps/mobile/modules/boot-signal`) reads
+     Android's `Settings.Global.BOOT_COUNT` (with the wall-clock boot time as a fallback);
+     `src/notifications/boot.ts` decides whether the phone has restarted since the last
+     arming, and the reconcile re-arms everything only then, which cannot cancel a pending
+     alarm because a reboot left none. Reconciles now run one at a time (`src/lib/serial.ts`),
+     and a reconcile without notification permission forgets the plan signature so a
+     re-grant arms at once. 13 new unit tests. What it cannot do: wake an app the vendor
+     will not start, so on EMUI the reminders come back when the app is first opened after a
+     reboot, unless "App launch" allows it to start by itself. Phone steps:
+     `docs/mobile-device-install.md`, "Checking reminders after a reboot".
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).
 3. **Rotation, when wanted:** re-running the *Apply least privilege* workflow (dispatch

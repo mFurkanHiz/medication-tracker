@@ -1,8 +1,11 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { readNativeBootMark } from '../../modules/boot-signal';
 import { META, readMeta, writeMeta } from '../data/database';
 import type { Translate } from '../lib/i18n';
+import { serialized } from '../lib/serial';
+import { parseBootMark, rebootedSince, serializeBootMark, toBootMark } from './boot';
 import {
   canRepeatOnDevice,
   expoWeekdays,
@@ -25,9 +28,14 @@ import {
  * **where the vendor delivers those broadcasts**. On the owner's Huawei (EMUI 12,
  * 2026-10-12) it did not: after a reboot the app was never started, AlarmManager held no
  * alarm for it and a due reminder did not fire, while the library's own stored list still
- * reported them scheduled. Recovering from that is open work, not something this module
- * does yet; re-arming on a timer was tried and withdrawn because it could cancel a
- * deferred alarm that had not been delivered yet.
+ * reported them scheduled. This module therefore recognises a reboot itself
+ * (`./boot`, from the boot count the `boot-signal` native module reads) and re-arms every
+ * reminder on the first reconcile after one: the first time the app comes to the
+ * foreground after the phone restarted. Re-arming only then is safe because a reboot left
+ * nothing pending to cancel; re-arming on a timer was tried and withdrawn because it could
+ * cancel a deferred alarm that had not been delivered yet. Until the app is opened, a
+ * phone whose vendor blocks the boot broadcast stays silent: allowing the app to start by
+ * itself (EMUI: Battery → App launch) is what closes that gap.
  *
  * What it does **not** handle, and this module therefore must:
  *  - **Time-zone changes.** There is no `TIMEZONE_CHANGED` receiver. A repeating
@@ -129,10 +137,15 @@ export async function requestPermissionAsync(): Promise<boolean> {
  *
  * Cheap when nothing changed: a signature over the plans plus the device time zone is
  * compared against what was last scheduled, and the whole thing is skipped if they
- * match, the OS still holds the expected number of notifications, and no instant-based
- * plan has run out of scheduled occurrences.
+ * match, the device has not restarted since the last arming, the library still lists the
+ * expected notifications, and no instant-based plan has run out of scheduled occurrences.
+ *
+ * Calls run one at a time (several screens reconcile, sometimes at the same moment), so a
+ * second call sees what the first one armed instead of arming everything again.
  */
-export async function reconcileReminders(
+export const reconcileReminders = serialized(reconcileRemindersNow);
+
+async function reconcileRemindersNow(
   db: SQLiteDatabase,
   plans: readonly ReminderPlan[],
   t: Translate,
@@ -141,8 +154,11 @@ export async function reconcileReminders(
   const permitted = await hasPermissionAsync();
   if (!permitted) {
     // Without permission there is nothing to schedule. Any stale schedule from a
-    // previous grant is cleared so the device does not keep firing after a revoke.
+    // previous grant is cleared so the device does not keep firing after a revoke, and
+    // the signature is forgotten so the next reconcile with permission arms everything
+    // at once instead of finding an empty list "unchanged".
     await clearOurs(db);
+    await writeMeta(db, META.reminderSignature, '');
     return { permitted: false, scheduled: 0, skippedWithoutTime: 0 };
   }
 
@@ -152,12 +168,16 @@ export async function reconcileReminders(
   const signature = signatureFor(plans);
   const previousSignature = await readMeta(db, META.reminderSignature);
   const previousZone = await readMeta(db, META.reminderTimeZone);
+  const currentBoot = toBootMark(readNativeBootMark());
+  const rebooted = rebootedSince(parseBootMark(await readMeta(db, META.reminderBootMark)), currentBoot);
 
   const known = await db.getAllAsync<{ notificationId: string }>(
     'SELECT notification_id AS notificationId FROM reminders',
   );
 
-  if (signature === previousSignature && deviceZone === previousZone) {
+  // After a reboot the OS alarms are gone whatever the library's list says, so nothing
+  // short of arming again is enough.
+  if (!rebooted && signature === previousSignature && deviceZone === previousZone) {
     const live = await Notifications.getAllScheduledNotificationsAsync();
     const liveIds = new Set(live.map((request) => request.identifier));
     const stillScheduled = known.filter((row) => liveIds.has(row.notificationId));
@@ -239,6 +259,9 @@ export async function reconcileReminders(
 
   await writeMeta(db, META.reminderSignature, signature);
   await writeMeta(db, META.reminderTimeZone, deviceZone);
+  if (currentBoot !== null) {
+    await writeMeta(db, META.reminderBootMark, serializeBootMark(currentBoot));
+  }
 
   return { permitted: true, scheduled, skippedWithoutTime };
 }

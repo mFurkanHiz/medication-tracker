@@ -97,6 +97,27 @@ page lists 17) and `ANDROID_HOME` an SDK that has platform 36. In a non-interact
 phone, so the `adb install` route above is the dependable one. The same signing key means
 the build installs over an earlier build of the same package and keeps its data.
 
+## Checking reminders after a reboot
+
+Android forgets every alarm on a reboot. The notification library re-arms them only if
+the system starts the app with `BOOT_COMPLETED`, and some vendors do not (the owner's
+Huawei, EMUI 12, did not on 2026-10-12). Since `device/reboot-recovery` the app also
+recognises a reboot itself (Android's boot count) and re-arms everything the first time
+it is opened afterwards. The test, on the phone:
+
+1. Install the build from the PR branch (steps above), sign in, create a plan for today a
+   few minutes ahead (*Kesin saat*). `adb shell dumpsys alarm | findstr rapidconfigs`
+   lists one alarm per reminder.
+2. Reboot (`adb reboot`), unlock, **do not open the app**. On EMUI with "App launch" left
+   on automatic, the list above is empty: that part the app cannot change.
+3. Open the app once, go back to the home screen. The alarms are listed again and the
+   reminder fires at its minute.
+4. Settings → Battery → App launch → İlaç Takip → *Manage manually* → turn on "Auto-launch"
+   and "Run in background". Repeat 1–2 **without** opening the app: if EMUI now delivers
+   the boot broadcast, the alarms come back by themselves.
+5. Permission: Settings → Apps → İlaç Takip → Notifications off, open the app (Today shows
+   reminders off), back on, open the app: the reminders are armed again at once.
+
 ## Updating
 
 Run step 3 again. The same computer signs with the same debug keystore, so the new build

@@ -101,9 +101,11 @@ the build installs over an earlier build of the same package and keeps its data.
 
 Android forgets every alarm on a reboot. The notification library re-arms them only if
 the system starts the app with `BOOT_COMPLETED`, and some vendors do not (the owner's
-Huawei, EMUI 12, did not on 2026-10-12). Since `device/reboot-recovery` the app also
-recognises a reboot itself (Android's boot count) and re-arms everything the first time
-it is opened afterwards. The test, on the phone:
+Huawei, EMUI 12, did not on 2026-10-12). Since `device/reboot-recovery` the app records
+which boot was announced to it and, after a reboot that was not, re-arms everything the
+first time it is opened. The test, on the phone (first check `adb shell settings get
+global boot_count` prints a number; if it prints `null` the app falls back to the boot
+time):
 
 1. Install the build from the PR branch (steps above), sign in, create a plan for today a
    few minutes ahead (*Kesin saat*). `adb shell dumpsys alarm | findstr rapidconfigs`
@@ -114,7 +116,8 @@ it is opened afterwards. The test, on the phone:
    reminder fires at its minute.
 4. Settings → Battery → App launch → İlaç Takip → *Manage manually* → turn on "Auto-launch"
    and "Run in background". Repeat 1–2 **without** opening the app: if EMUI now delivers
-   the boot broadcast, the alarms come back by themselves.
+   the boot broadcast, the alarms come back by themselves, and opening the app afterwards
+   does not arm them again (the alarm times in the list stay the same).
 5. Permission: Settings → Apps → İlaç Takip → Notifications off, open the app (Today shows
    reminders off), back on, open the app: the reminders are armed again at once.
 

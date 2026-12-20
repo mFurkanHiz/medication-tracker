@@ -1,95 +1,122 @@
 /**
- * Telling whether the phone has restarted since the reminders were last armed.
+ * Telling whether the reminders' OS alarms were lost to a reboot nobody re-armed them after.
  *
  * Android forgets every alarm on a reboot. expo-notifications re-arms them from its own
- * stored list when the system delivers BOOT_COMPLETED, but some vendors do not deliver it
- * to an app the user has not allowed to start by itself: on the owner's Huawei (EMUI 12,
- * 2026-10-12) the app was never started after a reboot and AlarmManager held nothing for
- * it, while the library's list still reported the reminders as scheduled. The phone cannot
- * see its own alarms, so it has to recognise the reboot instead, and re-arm then.
+ * stored list when the system announces the boot (BOOT_COMPLETED), but some vendors do not
+ * announce it to an app the user has not allowed to start by itself: on the owner's Huawei
+ * (EMUI 12, 2026-10-12) the app was never started after a reboot and AlarmManager held
+ * nothing for it, while the library's list still reported the reminders as scheduled. The
+ * phone cannot see its own alarms, so it has to recognise that case instead.
  *
- * Re-arming only after a reboot is also what keeps it safe. Re-arming on a timer was tried
- * and withdrawn: on Android 12+ the alarms are inexact, and cancelling one that is due but
- * not yet delivered moved that day's reminder to tomorrow. After a reboot there is nothing
- * pending to cancel.
+ * Two readings decide it, both from the `boot-signal` native module: the boot the phone is
+ * running in, and the boot the system last announced to the app (its own receiver records
+ * it, next to the library's). The alarms are lost only when the phone restarted since the
+ * reminders were armed **and** this boot was never announced. When it was announced, the
+ * library has already re-armed them, possibly with an inexact alarm that is due but not yet
+ * delivered; cancelling and re-arming that would move today's reminder to tomorrow (why the
+ * hourly re-arm was withdrawn from PR #71), so the app leaves them alone.
  *
  * Pure functions, no React Native: unit-tested in Node.
  */
 
-/** What the device says about its current boot. Either part may be unknown. */
-export type BootMark = {
-  /** Settings.Global.BOOT_COUNT: increases by one on every boot. Null when unavailable. */
-  count: number | null;
-  /** Wall-clock time of the boot, in epoch milliseconds. Null when unavailable. */
-  epochMs: number | null;
+/** One boot: its count (Settings.Global.BOOT_COUNT) and wall-clock time. Either may be unknown. */
+export type Boot = { count: number | null; epochMs: number | null };
+
+/** What the device says now. */
+export type BootMark = Boot & {
+  /** The boot the system last announced to the app; null parts were never recorded. */
+  announced: Boot;
 };
 
 /**
- * How far two readings of the boot time may differ and still be the same boot. The boot
- * time is wall clock minus elapsed time, so it moves when the clock is corrected; ten
- * minutes covers network time corrections. A manual clock change beyond that is read as a
- * reboot, which only costs one extra re-arm.
+ * How far two readings of the boot time may differ and still be the same boot, for vendors
+ * that keep no boot count. The boot time is wall clock minus elapsed time, so it moves when
+ * the clock is corrected; ten minutes covers network time corrections.
  */
 export const BOOT_EPOCH_TOLERANCE_MS = 10 * 60 * 1000;
 
-/** The native module's raw answer, normalised. Anything unusable becomes null. */
-export function toBootMark(raw: { bootCount?: unknown; bootEpochMs?: unknown } | null | undefined): BootMark | null {
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function epoch(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** The native module's raw answer, normalised. Null when it says nothing usable about now. */
+export function toBootMark(
+  raw:
+    | { bootCount?: unknown; bootEpochMs?: unknown; announcedBootCount?: unknown; announcedBootEpochMs?: unknown }
+    | null
+    | undefined,
+): BootMark | null {
   if (!raw) {
     return null;
   }
 
-  const count = typeof raw.bootCount === 'number' && Number.isInteger(raw.bootCount) && raw.bootCount >= 0 ? raw.bootCount : null;
-  const epochMs = typeof raw.bootEpochMs === 'number' && Number.isFinite(raw.bootEpochMs) && raw.bootEpochMs > 0 ? raw.bootEpochMs : null;
+  const current = { count: count(raw.bootCount), epochMs: epoch(raw.bootEpochMs) };
+  if (current.count === null && current.epochMs === null) {
+    return null;
+  }
 
-  return count === null && epochMs === null ? null : { count, epochMs };
+  return { ...current, announced: { count: count(raw.announcedBootCount), epochMs: epoch(raw.announcedBootEpochMs) } };
 }
 
-export function serializeBootMark(mark: BootMark): string {
-  return JSON.stringify({ count: mark.count, epochMs: mark.epochMs });
+/** What is stored after arming: the boot the reminders were armed in. */
+export function serializeBoot(boot: Boot): string {
+  return JSON.stringify({ count: boot.count, epochMs: boot.epochMs });
 }
 
-/** Reads what serializeBootMark wrote. A missing or damaged value is null. */
-export function parseBootMark(stored: string | null): BootMark | null {
+/** Reads what serializeBoot wrote. A missing or damaged value is null. */
+export function parseBoot(stored: string | null): Boot | null {
   if (!stored) {
     return null;
   }
 
   try {
     const value = JSON.parse(stored) as { count?: unknown; epochMs?: unknown };
-    return toBootMark({ bootCount: value.count, bootEpochMs: value.epochMs });
+    const boot = { count: count(value.count), epochMs: epoch(value.epochMs) };
+    return boot.count === null && boot.epochMs === null ? null : boot;
   } catch {
     return null;
   }
 }
 
 /**
- * True when the device has booted since `stored` was recorded, so the alarms armed then
- * may be gone.
- *
- * - No reading now (iOS, the web, a build without the native module): false. Behaviour
- *   stays what it was before this module existed.
- * - A reading now but none stored (first run with this code, or a fresh install): true,
- *   once, so the reminders are armed under a known boot.
- * - Both boot counts known: they differ.
- * - Otherwise both boot times known: they differ by more than the tolerance.
- * - Nothing comparable: false.
+ * Whether two readings are the same boot: true, false, or null when they cannot be
+ * compared. Boot counts decide when both are known; otherwise boot times within the
+ * tolerance.
  */
-export function rebootedSince(stored: BootMark | null, current: BootMark | null): boolean {
-  if (current === null) {
+export function sameBoot(a: Boot, b: Boot): boolean | null {
+  if (a.count !== null && b.count !== null) {
+    return a.count === b.count;
+  }
+
+  if (a.epochMs !== null && b.epochMs !== null) {
+    return Math.abs(a.epochMs - b.epochMs) <= BOOT_EPOCH_TOLERANCE_MS;
+  }
+
+  return null;
+}
+
+/**
+ * True when the alarms armed in `armedIn` are gone and nobody re-armed them: the phone has
+ * restarted since, and the system did not announce this boot to the app.
+ *
+ * Every doubt answers false, which keeps the behaviour the app had before this module:
+ * - no reading now (iOS, the web, a build without the native module);
+ * - nothing stored yet (first run of this build: an update keeps the alarms, and the
+ *   library re-arms on MY_PACKAGE_REPLACED; a fresh install has none to lose);
+ * - readings that cannot be compared.
+ */
+export function alarmsLostSince(armedIn: Boot | null, current: BootMark | null): boolean {
+  if (current === null || armedIn === null) {
     return false;
   }
 
-  if (stored === null) {
-    return true;
+  if (sameBoot(armedIn, current) !== false) {
+    return false;
   }
 
-  if (stored.count !== null && current.count !== null) {
-    return stored.count !== current.count;
-  }
-
-  if (stored.epochMs !== null && current.epochMs !== null) {
-    return Math.abs(stored.epochMs - current.epochMs) > BOOT_EPOCH_TOLERANCE_MS;
-  }
-
-  return false;
+  return sameBoot(current.announced, current) !== true;
 }

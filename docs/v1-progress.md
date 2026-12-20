@@ -136,15 +136,33 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      reconciles could arm everything twice. It is a Backlog task; rows 28 and 29 stay
      `DEFERRED` and `mobile-v1.0.1` is not tagged.
    - **Reboot recovery, 2026-12-20 (PR on `device/reboot-recovery`, not merged until it is
-     seen on the phone):** a local native module (`apps/mobile/modules/boot-signal`) reads
-     Android's `Settings.Global.BOOT_COUNT` (with the wall-clock boot time as a fallback);
-     `src/notifications/boot.ts` decides whether the phone has restarted since the last
-     arming, and the reconcile re-arms everything only then, which cannot cancel a pending
-     alarm because a reboot left none. Reconciles now run one at a time (`src/lib/serial.ts`),
-     and a reconcile without notification permission forgets the plan signature so a
-     re-grant arms at once. 13 new unit tests. What it cannot do: wake an app the vendor
-     will not start, so on EMUI the reminders come back when the app is first opened after a
-     reboot, unless "App launch" allows it to start by itself. Phone steps:
+     seen on the phone):** a local native module (`apps/mobile/modules/boot-signal`) reports
+     the boot the phone runs in (Android's `Settings.Global.BOOT_COUNT`, with the wall-clock
+     boot time as a fallback) and, through its own `BOOT_COMPLETED` receiver, the boot the
+     system last announced to the app. `src/notifications/boot.ts` treats the alarms as lost
+     only when the phone restarted since the last arming **and** this boot was never
+     announced; then the reconcile re-arms everything. An announced reboot is left alone,
+     because the library has already re-armed it and cancelling a deferred alarm that is due
+     but not yet delivered would move today's reminder to tomorrow (the regression the timed
+     re-arm had; a review of the first draft of this change found the same in it, and that
+     draft was corrected before the PR). The first run of the build only records the boot.
+     Reconciles now run one at a time (`src/lib/serial.ts`), and a reconcile without
+     notification permission forgets the plan signature so a re-grant arms at once. The
+     "still scheduled" check counts only reminders that should still be pending
+     (`src/notifications/live.ts`): a one-off the library deleted after it fired used to
+     force a full rebuild, which cancels live daily alarms the same way. 20 new unit tests;
+     the release APK builds with the module linked and its receiver in the merged
+     manifest. What it cannot do:
+     wake an app the vendor will not start, so on EMUI the reminders come back when the app
+     is first opened after a reboot, unless "App launch" allows it to start by itself.
+     Without a boot count (not yet checked on the EMUI phone) a manual clock change of more
+     than ten minutes reads as an unannounced reboot, and two boots less than ten minutes
+     apart read as one. Also not covered, found in review and left as follow-ups: alarms
+     already lost before this build is installed stay lost until the plans change (the
+     first run only records the boot); a force-stop by a battery manager removes alarms
+     without a reboot; the library's own boot re-arm could, in a narrow race, restore a
+     reminder the app was cancelling at that moment; a plan whose scheduling failed is not
+     retried until something else changes. Phone steps:
      `docs/mobile-device-install.md`, "Checking reminders after a reboot".
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).

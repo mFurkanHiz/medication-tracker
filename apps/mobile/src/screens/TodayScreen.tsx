@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
-import { META, readMeta } from '../data/database';
+import { META, readMeta, writeMeta } from '../data/database';
 import {
   acknowledgeRejection,
   discardRejected,
@@ -13,9 +13,10 @@ import {
 import { readReminderPlans, readToday, type LocalDueDose } from '../data/snapshot';
 import type { Session } from '../data/session';
 import { syncNow } from '../data/sync';
-import { enumKey, errorKey } from '../lib/i18n';
+import { enumKey, errorKey, type MessageKey } from '../lib/i18n';
 import { formatMoment, localDate } from '../lib/local-date';
 import { formatQuantity } from '../lib/quantity';
+import { autostartVendor, type AutostartVendor } from '../notifications/autostart';
 import {
   hasPermissionAsync,
   reconcileReminders,
@@ -23,6 +24,18 @@ import {
 } from '../notifications/reminders';
 import { Badge, Button, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/theme';
 import { DoseDetailsSheet } from './DoseDetailsSheet';
+
+/**
+ * The maker whose auto-launch setting keeps reminders away after a restart, if this phone
+ * is one (see autostart.ts). Fixed for the life of the process.
+ */
+const AUTOSTART_VENDOR = autostartVendor(Platform.OS, Platform.OS === 'android' ? Platform.constants : null);
+
+const AUTOSTART_NOTE: Record<AutostartVendor, MessageKey> = {
+  huawei: 'autostartHuawei',
+  xiaomi: 'autostartXiaomi',
+  other: 'autostartOther',
+};
 
 /**
  * The daily screen.
@@ -44,6 +57,7 @@ export function TodayScreen({ session, onSignedOut }: { session: Session; onSign
   const [loading, setLoading] = useState(true);
   const [reminderCount, setReminderCount] = useState<number | null>(null);
   const [details, setDetails] = useState<LocalDueDose | null>(null);
+  const [autostartNoteDismissed, setAutostartNoteDismissed] = useState(true);
 
   const config = useMemo(
     () => ({ apiUrl: session.apiUrl, accessToken: session.accessToken }),
@@ -56,6 +70,7 @@ export function TodayScreen({ session, onSignedOut }: { session: Session; onSign
     setRejections(await openRejections(db));
     setPending(await pendingCount(db));
     setLastSynced(await readMeta(db, META.lastSyncedAt));
+    setAutostartNoteDismissed((await readMeta(db, META.autostartNoteDismissed)) !== null);
     setLoading(false);
   }, [db]);
 
@@ -195,6 +210,21 @@ export function TodayScreen({ session, onSignedOut }: { session: Session; onSign
             onPress={() => void sync()}
           />
         </Card>
+
+        {reminderCount !== null && AUTOSTART_VENDOR && !autostartNoteDismissed ? (
+          <Card>
+            <Text style={styles.noteTitle}>{t('autostartTitle')}</Text>
+            <Text style={styles.muted}>{t(AUTOSTART_NOTE[AUTOSTART_VENDOR])}</Text>
+            <Button
+              tone="secondary"
+              label={t('autostartDismiss')}
+              onPress={async () => {
+                await writeMeta(db, META.autostartNoteDismissed, new Date().toISOString());
+                setAutostartNoteDismissed(true);
+              }}
+            />
+          </Card>
+        ) : null}
 
         {status ? <Notice tone={status.tone} message={status.message} /> : null}
 
@@ -364,6 +394,7 @@ const styles = StyleSheet.create({
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   conflictCard: { borderColor: palette.danger },
+  noteTitle: { fontSize: 16, fontWeight: '800', color: palette.ink },
   conflictTitle: { fontSize: 16, fontWeight: '800', color: palette.danger },
   warning: { backgroundColor: palette.dangerSoft, borderRadius: 10, padding: 10, gap: 2 },
   warningTitle: { color: palette.danger, fontSize: 15, fontWeight: '800' },

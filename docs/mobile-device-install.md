@@ -114,16 +114,18 @@ time):
    on automatic, the list above is empty: that part the app cannot change.
 3. Open the app once, go back to the home screen. The alarms are listed again and the
    reminder fires at its minute.
-4. Settings → Battery → App launch → İlaç Takip → *Manage manually* → turn on "Auto-launch"
-   and "Run in background". Repeat 1–2 **without** opening the app: if EMUI now delivers
-   the boot broadcast, the alarms come back by themselves, and opening the app afterwards
-   does not arm them again (the alarm times in the list stay the same).
-5. Permission: Settings → Apps → İlaç Takip → Notifications off, open the app (Today shows
+4. Settings → Battery → App launch → Medication Tracker (the launcher name in every
+   locale) → *Manage manually* → turn on "Auto-launch" and "Run in background". Repeat
+   1–2 **without** opening the app: if EMUI now delivers the boot broadcast, the alarms
+   come back by themselves, and opening the app afterwards does not arm them again (the
+   alarm times in the list stay the same). On these phones the Today screen carries a
+   note with this setting until it is dismissed (`src/notifications/autostart.ts`).
+5. Permission: Settings → Apps → Medication Tracker → Notifications off, open the app (Today shows
    reminders off), back on, open the app: the reminders are armed again at once.
 
 ## Checking reminders after a force stop
 
-A force stop (Settings → Apps → İlaç Takip → *Force stop*, `am force-stop`, or a battery
+A force stop (Settings → Apps → Medication Tracker → *Force stop*, `am force-stop`, or a battery
 manager doing the same) removes every alarm the app set, and the notification library
 still lists them. Since `device/force-stop-recovery` the app keeps a marker that the same
 force stop removes (a JobScheduler job that never runs) and, when it is gone, re-arms

@@ -121,6 +121,17 @@ export const tr = {
   reminderRescheduled: 'Hatırlatıcılar yeniden planlandı',
   scheduledCount: 'planlı hatırlatıcı',
 
+  // Otomatik başlatma notu (src/notifications/autostart.ts). Telefonun ayar listesinde
+  // uygulama, başlatıcıdaki adıyla görünür: "Medication Tracker".
+  autostartTitle: 'Telefon yeniden başladığında',
+  autostartHuawei:
+    'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için: Ayarlar > Pil > Uygulama başlatma > Medication Tracker. Otomatik yönetimi kapatın; açılan pencerede Otomatik başlatma, İkincil başlatma ve Arka planda çalış açık kalsın.',
+  autostartXiaomi:
+    'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için: Ayarlar > Uygulamalar > Uygulamaları yönet > Medication Tracker > Otomatik başlatma\'yı açın.',
+  autostartOther:
+    'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için telefon ayarlarında Medication Tracker için otomatik başlatma iznini açın. Ayarın adı ve yeri telefona göre değişir.',
+  autostartDismiss: 'Anladım',
+
   // Stok ve Planlar ekranları: web'in gösterdiğini telefon da gösterir. Düzenleme web'den;
   // ekran bunu söyler, düğmeleri sessizce saklamaz.
   plans: 'Planlar',
@@ -503,6 +514,14 @@ export const en: Record<MessageKey, string> = {
   reminderBodyPrefix: 'Dose due:',
   reminderRescheduled: 'Reminders were rescheduled',
   scheduledCount: 'scheduled reminders',
+  autostartTitle: 'When the phone restarts',
+  autostartHuawei:
+    'On this phone, after a restart reminders may not arrive until you open the app. To prevent this: Settings > Battery > App launch > Medication Tracker. Turn off automatic management; in the window that opens, keep Auto-launch, Secondary launch and Run in background on.',
+  autostartXiaomi:
+    'On this phone, after a restart reminders may not arrive until you open the app. To prevent this: Settings > Apps > Manage apps > Medication Tracker > turn on Autostart.',
+  autostartOther:
+    'On this phone, after a restart reminders may not arrive until you open the app. To prevent this, allow auto-launch (autostart) for Medication Tracker in the phone\'s settings. The setting\'s name and place depend on the phone.',
+  autostartDismiss: 'Got it',
 
   plans: 'Plans',
   stockEmpty: 'No medications yet.',

@@ -48,17 +48,24 @@ export function strays(rows: readonly ArmedReminder[], liveIds: ReadonlySet<stri
 }
 
 /**
- * True when some reminder is armed more than once: more repeating triggers for a plan
- * version than it needs (one daily, one per weekday), or two one-offs for the same version
- * at the same instant. `repeatingSlots` says how many repeating triggers each version needs
- * now; a version missing from it needs none.
+ * True when what is armed is not what the plans need now, though the plans themselves did
+ * not change: a plan version holding a different number of repeating triggers than it needs
+ * (one daily, one per selected weekday, none otherwise), or two one-offs for the same
+ * version at the same instant. `repeatingSlots` says how many repeating triggers each
+ * version needs now; a version missing from it needs none. Repeating triggers stay in the
+ * library after they fire, so outside these cases the count is exact.
  *
- * Builds before reconciles ran one at a time could arm everything twice or three times over
- * (overlapping runs each cleared the list, then each armed every plan). The owner's Huawei
- * still held three of each after updating, on 2026-12-21; the plans had not changed, so the
- * unchanged-signature shortcut kept them, and each dose would have been announced three times.
+ * Too many: builds before reconciles ran one at a time could arm everything two or three
+ * times over (overlapping runs each cleared the list, then each armed every plan). The
+ * owner's Huawei still held three of each after updating, on 2026-12-21; the plans had not
+ * changed, so the unchanged-signature shortcut kept them, and each dose would have been
+ * announced three times.
+ *
+ * Too few: a version armed before its start date gets a run of one-offs, and once it
+ * starts it needs a repeating trigger that nothing else would add; when the run is used up
+ * the plan would go silent. Also a plan whose scheduling failed, which is retried this way.
  */
-export function armedTwice(rows: readonly ArmedReminder[], repeatingSlots: ReadonlyMap<string, number>): boolean {
+export function armedWrongly(rows: readonly ArmedReminder[], repeatingSlots: ReadonlyMap<string, number>): boolean {
   const repeating = new Map<string, number>();
   const instants = new Set<string>();
 
@@ -73,12 +80,19 @@ export function armedTwice(rows: readonly ArmedReminder[], repeatingSlots: Reado
       continue;
     }
 
-    const count = (repeating.get(row.planVersionId) ?? 0) + 1;
-    if (count > (repeatingSlots.get(row.planVersionId) ?? 0)) {
+    repeating.set(row.planVersionId, (repeating.get(row.planVersionId) ?? 0) + 1);
+  }
+
+  for (const [planVersionId, count] of repeating) {
+    if (count !== (repeatingSlots.get(planVersionId) ?? 0)) {
       return true;
     }
+  }
 
-    repeating.set(row.planVersionId, count);
+  for (const [planVersionId, needed] of repeatingSlots) {
+    if (needed > 0 && !repeating.has(planVersionId)) {
+      return true;
+    }
   }
 
   return false;

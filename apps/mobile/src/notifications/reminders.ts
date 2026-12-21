@@ -7,7 +7,7 @@ import type { Translate } from '../lib/i18n';
 import { serialized } from '../lib/serial';
 import { alarmsLostSince, parseBoot, serializeBoot, toBootMark } from './boot';
 import { GUARD_ARMED, alarmsStoppedSince } from './guard';
-import { armedTwice, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
+import { armedWrongly, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
 import {
   canRepeatOnDevice,
   expoWeekdays,
@@ -218,13 +218,13 @@ async function reconcileRemindersNow(
     const liveIds = new Set(live.map((request) => request.identifier));
 
     // The library still holds everything that should be pending (a one-off that already
-    // fired is done, not missing) and nothing else, nothing is armed twice, and nothing
-    // about the plans or the device's zone has changed. Leave it alone: a rebuild would
+    // fired is done, not missing) and nothing else, each version holds the triggers it
+    // needs today, and nothing about the plans or the device's zone has changed. Leave it alone: a rebuild would
     // cancel live alarms, including a deferred one that is due but not yet delivered.
     if (
       libraryHoldsAll(known, liveIds, now) &&
       strays(known, liveIds).length === 0 &&
-      !armedTwice(known, repeatingSlots(plans, deviceZone, now)) &&
+      !armedWrongly(known, repeatingSlots(plans, deviceZone, now)) &&
       !(await needsTopUp(db, plans, deviceZone, now))
     ) {
       await rememberArming();
@@ -395,7 +395,9 @@ async function needsTopUp(
  * Whether a version gets a repeating OS trigger rather than a run of exact instants. A
  * repeating trigger is only correct when the plan's zone is the device's (the OS fires on
  * device wall-clock) and the version repeats without end. One predicate for arming,
- * topping up and {@link repeatingSlots}, so they cannot disagree.
+ * topping up and {@link repeatingSlots}. It depends on the day: a version armed before its
+ * start got one-offs and needs a repeating trigger from then on, which `armedWrongly`
+ * notices.
  */
 function repeatsOnDevice(plan: ReminderPlan, deviceZone: string, now: Date): boolean {
   return plan.timeZoneId === deviceZone && canRepeatOnDevice(ruleOf(plan), startOfDayParts(now, plan.timeZoneId));

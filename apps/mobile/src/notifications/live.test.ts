@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { armedTwice, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
+import { armedWrongly, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
 
 const now = new Date('2026-12-20T09:00:00Z');
 const daily = { notificationId: 'daily', planVersionId: 'p1', triggerKind: 'daily', firesAt: null };
@@ -45,7 +45,7 @@ describe('notifications the list does not know', () => {
   });
 });
 
-describe('a reminder armed more than once', () => {
+describe('arming that does not match what the plans need now', () => {
   const slots = new Map([
     ['p1', 1],
     ['p2', 3],
@@ -66,26 +66,39 @@ describe('a reminder armed more than once', () => {
       ['b', 1],
       ['c', 1],
     ]);
-    expect(armedTwice(rows, oneEach)).toBe(true);
-    expect(armedTwice(rows.filter((row) => row.notificationId.endsWith('1')), oneEach)).toBe(false);
+    expect(armedWrongly(rows, oneEach)).toBe(true);
+    expect(armedWrongly(rows.filter((row) => row.notificationId.endsWith('1')), oneEach)).toBe(false);
   });
 
   it('allows one weekly trigger per selected weekday, and no more', () => {
+    const weeklyOnly = new Map([['p2', 3]]);
     const three = [copy(weekly, 'w1'), copy(weekly, 'w2'), copy(weekly, 'w3')];
-    expect(armedTwice(three, slots)).toBe(false);
-    expect(armedTwice([...three, copy(weekly, 'w4')], slots)).toBe(true);
+    expect(armedWrongly(three, weeklyOnly)).toBe(false);
+    expect(armedWrongly([...three, copy(weekly, 'w4')], weeklyOnly)).toBe(true);
   });
 
   it('finds two one-offs for the same version at the same instant', () => {
-    expect(armedTwice([upcoming, copy(upcoming, 'again')], slots)).toBe(true);
-    expect(armedTwice([upcoming, fired], slots)).toBe(false);
+    const none = new Map<string, number>();
+    expect(armedWrongly([upcoming, copy(upcoming, 'again')], none)).toBe(true);
+    expect(armedWrongly([upcoming, fired], none)).toBe(false);
   });
 
   it('treats a repeating trigger for a version that needs none as one too many', () => {
-    expect(armedTwice([{ ...daily, planVersionId: 'gone' }], slots)).toBe(true);
+    expect(armedWrongly([{ ...daily, planVersionId: 'gone' }], new Map())).toBe(true);
+  });
+
+  it('finds a version that needs a repeating trigger and holds only one-offs', () => {
+    // Armed before its start date: a run of one-offs, then nothing once the run is used up.
+    const startedSince = new Map([['p3', 1]]);
+    expect(armedWrongly([fired, upcoming], startedSince)).toBe(true);
+    expect(armedWrongly([], startedSince)).toBe(true);
+  });
+
+  it('finds fewer weekly triggers than selected weekdays', () => {
+    expect(armedWrongly([copy(weekly, 'w1'), copy(weekly, 'w2')], new Map([['p2', 3]]))).toBe(true);
   });
 
   it('accepts what the arming loop itself produces', () => {
-    expect(armedTwice([daily, copy(weekly, 'w1'), copy(weekly, 'w2'), fired, upcoming], slots)).toBe(false);
+    expect(armedWrongly([daily, copy(weekly, 'w1'), copy(weekly, 'w2'), copy(weekly, 'w3'), fired, upcoming], slots)).toBe(false);
   });
 });

@@ -481,6 +481,8 @@ export const META = {
   reminderBootMark: 'reminderBootMark',
   /** Set once the force-stop marker was placed next to the reminders, to recognise a force stop. */
   reminderAlarmGuard: 'reminderAlarmGuard',
+  /** Set once the user dismissed the note about the maker's auto-launch setting. */
+  autostartNoteDismissed: 'autostartNoteDismissed',
   /** The last reports the server answered with, so the screen has something offline. */
   reportsCache: 'reportsCache',
 } as const;

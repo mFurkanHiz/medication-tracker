@@ -196,7 +196,10 @@ async function reconcileRemindersNow(
       }
     }
 
-    if (guardPresent !== true || !armedWithGuard) {
+    // Only when the marker is known to be gone, or was never placed: with an unreadable
+    // answer a marker placed earlier is left as it is, so a later reconcile that can read
+    // it still sees a force stop instead of a fresh marker hiding it.
+    if (guardPresent === false || !armedWithGuard) {
       // Arming is a no-op when the marker is already pending; recorded once it is in place.
       if (armNativeAlarmGuard() && !armedWithGuard) {
         await writeMeta(db, META.reminderAlarmGuard, GUARD_ARMED);

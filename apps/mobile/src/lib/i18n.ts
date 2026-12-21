@@ -125,7 +125,7 @@ export const tr = {
   // uygulama, başlatıcıdaki adıyla görünür: "Medication Tracker".
   autostartTitle: 'Telefon yeniden başladığında',
   autostartHuawei:
-    'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için: Ayarlar > Pil > Uygulama başlatma > Medication Tracker. Otomatik yönetimi kapatın; açılan pencerede Otomatik başlatma, İkincil başlatma ve Arka planda çalış açık kalsın.',
+    'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için Ayarlar\'da "Uygulama başlatma"yı arayın (EMUI\'de Ayarlar > Pil > Uygulama başlatma) ve Medication Tracker\'ı seçin. Otomatik yönetimi kapatın; açılan pencerede Otomatik başlatma, İkincil başlatma ve Arka planda çalış açık kalsın.',
   autostartXiaomi:
     'Bu telefonda, telefon yeniden başladıktan sonra hatırlatıcılar uygulamayı açana kadar gelmeyebilir. Önlemek için: Ayarlar > Uygulamalar > Uygulamaları yönet > Medication Tracker > Otomatik başlatma\'yı açın.',
   autostartOther:
@@ -516,7 +516,7 @@ export const en: Record<MessageKey, string> = {
   scheduledCount: 'scheduled reminders',
   autostartTitle: 'When the phone restarts',
   autostartHuawei:
-    'On this phone, after a restart reminders may not arrive until you open the app. To prevent this: Settings > Battery > App launch > Medication Tracker. Turn off automatic management; in the window that opens, keep Auto-launch, Secondary launch and Run in background on.',
+    'On this phone, after a restart reminders may not arrive until you open the app. To prevent this, search Settings for "App launch" (on EMUI: Settings > Battery > App launch) and pick Medication Tracker. Turn off automatic management; in the window that opens, keep Auto-launch, Secondary launch and Run in background on.',
   autostartXiaomi:
     'On this phone, after a restart reminders may not arrive until you open the app. To prevent this: Settings > Apps > Manage apps > Medication Tracker > turn on Autostart.',
   autostartOther:

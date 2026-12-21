@@ -16,7 +16,8 @@
 export type AutostartVendor = 'huawei' | 'xiaomi' | 'other';
 
 const VENDORS: ReadonlyArray<readonly [AutostartVendor, readonly string[]]> = [
-  // EMUI and Magic UI: Settings > Battery > App launch.
+  // EMUI: Settings > Battery > App launch. Honor's MagicOS moved it (under Apps or the
+  // Optimizer, by version), so the note tells the user to search Settings for it.
   ['huawei', ['huawei', 'honor']],
   // MIUI and HyperOS: the app's own settings page has an Autostart switch.
   ['xiaomi', ['xiaomi', 'redmi', 'poco']],

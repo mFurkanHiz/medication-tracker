@@ -7,7 +7,7 @@ import type { Translate } from '../lib/i18n';
 import { serialized } from '../lib/serial';
 import { alarmsLostSince, parseBoot, serializeBoot, toBootMark } from './boot';
 import { GUARD_ARMED, alarmsStoppedSince } from './guard';
-import { libraryHoldsAll, stillExpected, type ArmedReminder } from './live';
+import { armedWrongly, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
 import {
   canRepeatOnDevice,
   expoWeekdays,
@@ -208,7 +208,7 @@ async function reconcileRemindersNow(
   };
 
   const known = await db.getAllAsync<ArmedReminder>(
-    'SELECT notification_id AS notificationId, trigger_kind AS triggerKind, fires_at AS firesAt FROM reminders',
+    'SELECT notification_id AS notificationId, plan_version_id AS planVersionId, trigger_kind AS triggerKind, fires_at AS firesAt FROM reminders',
   );
 
   // After an unannounced reboot or a force stop the OS alarms are gone whatever the
@@ -218,10 +218,15 @@ async function reconcileRemindersNow(
     const liveIds = new Set(live.map((request) => request.identifier));
 
     // The library still holds everything that should be pending (a one-off that already
-    // fired is done, not missing), and nothing about the plans or the device's zone has
-    // changed. Leave it alone: a rebuild would cancel live alarms, including a deferred
-    // one that is due but not yet delivered.
-    if (libraryHoldsAll(known, liveIds, now) && !(await needsTopUp(db, plans, deviceZone, now))) {
+    // fired is done, not missing) and nothing else, each version holds the triggers it
+    // needs today, and nothing about the plans or the device's zone has changed. Leave it alone: a rebuild would
+    // cancel live alarms, including a deferred one that is due but not yet delivered.
+    if (
+      libraryHoldsAll(known, liveIds, now) &&
+      strays(known, liveIds).length === 0 &&
+      !armedWrongly(known, repeatingSlots(plans, deviceZone, now)) &&
+      !(await needsTopUp(db, plans, deviceZone, now))
+    ) {
       await rememberArming();
       return {
         permitted: true,
@@ -255,9 +260,7 @@ async function reconcileRemindersNow(
 
     const rule = ruleOf(plan);
 
-    // A repeating OS trigger is only correct when the plan's zone is the device's — the
-    // OS fires on device wall-clock — and when the version itself repeats without end.
-    if (plan.timeZoneId === deviceZone && canRepeatOnDevice(rule, startOfDayParts(now, plan.timeZoneId))) {
+    if (repeatsOnDevice(plan, deviceZone, now)) {
       if (plan.pattern === 'Daily') {
         scheduled += await schedule(db, plan, content, 'daily', signature, null, {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
@@ -301,7 +304,11 @@ async function reconcileRemindersNow(
   return { permitted: true, scheduled, skippedWithoutTime };
 }
 
-/** Cancels every notification this app scheduled, and forgets them. */
+/**
+ * Cancels every notification this app scheduled, and forgets them: the ones in the list,
+ * then whatever else the library still holds. Only the reminders are ever scheduled here,
+ * so anything left is a stray (see {@link strays}) that no list entry would cancel.
+ */
 export async function clearOurs(db: SQLiteDatabase): Promise<void> {
   const rows = await db.getAllAsync<{ notificationId: string }>(
     'SELECT notification_id AS notificationId FROM reminders',
@@ -312,6 +319,7 @@ export async function clearOurs(db: SQLiteDatabase): Promise<void> {
     await Notifications.cancelScheduledNotificationAsync(row.notificationId).catch(() => undefined);
   }
 
+  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => undefined);
   await db.execAsync('DELETE FROM reminders;');
 }
 
@@ -368,11 +376,11 @@ async function needsTopUp(
       return false;
     }
 
-    const rule = ruleOf(plan);
-
-    if (plan.timeZoneId === deviceZone && canRepeatOnDevice(rule, startOfDayParts(now, plan.timeZoneId))) {
+    if (repeatsOnDevice(plan, deviceZone, now)) {
       return false;
     }
+
+    const rule = ruleOf(plan);
 
     if ((pendingByPlan.get(plan.planVersionId) ?? 0) > 0) {
       return false;
@@ -381,6 +389,37 @@ async function needsTopUp(
     const [hour, minute] = parseLocalTime(plan.localTime!);
     return upcomingInstants(rule, plan.timeZoneId, hour, minute, now).length > 0;
   });
+}
+
+/**
+ * Whether a version gets a repeating OS trigger rather than a run of exact instants. A
+ * repeating trigger is only correct when the plan's zone is the device's (the OS fires on
+ * device wall-clock) and the version repeats without end. One predicate for arming,
+ * topping up and {@link repeatingSlots}. It depends on the day: a version armed before its
+ * start got one-offs and needs a repeating trigger from then on, which `armedWrongly`
+ * notices.
+ */
+function repeatsOnDevice(plan: ReminderPlan, deviceZone: string, now: Date): boolean {
+  return plan.timeZoneId === deviceZone && canRepeatOnDevice(ruleOf(plan), startOfDayParts(now, plan.timeZoneId));
+}
+
+/** How many repeating triggers each plan version needs now: what the arming loop would arm. */
+function repeatingSlots(plans: readonly ReminderPlan[], deviceZone: string, now: Date): Map<string, number> {
+  const slots = new Map<string, number>();
+
+  for (const plan of plans) {
+    if (!schedulable(plan) || withoutTime(plan) || !repeatsOnDevice(plan, deviceZone, now)) {
+      continue;
+    }
+
+    if (plan.pattern === 'Daily') {
+      slots.set(plan.planVersionId, 1);
+    } else if (plan.pattern === 'SelectedWeekdays' && plan.weekdayMask !== null) {
+      slots.set(plan.planVersionId, expoWeekdays(plan.weekdayMask).length);
+    }
+  }
+
+  return slots;
 }
 
 /**

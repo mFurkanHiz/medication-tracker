@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { libraryHoldsAll, stillExpected } from './live';
+import { armedTwice, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
 
 const now = new Date('2026-12-20T09:00:00Z');
-const daily = { notificationId: 'daily', triggerKind: 'daily', firesAt: null };
-const weekly = { notificationId: 'weekly', triggerKind: 'weekly', firesAt: null };
-const fired = { notificationId: 'fired', triggerKind: 'date', firesAt: '2026-12-20T08:00:00.000Z' };
-const upcoming = { notificationId: 'upcoming', triggerKind: 'date', firesAt: '2026-12-21T08:00:00.000Z' };
+const daily = { notificationId: 'daily', planVersionId: 'p1', triggerKind: 'daily', firesAt: null };
+const weekly = { notificationId: 'weekly', planVersionId: 'p2', triggerKind: 'weekly', firesAt: null };
+const fired = { notificationId: 'fired', planVersionId: 'p3', triggerKind: 'date', firesAt: '2026-12-20T08:00:00.000Z' };
+const upcoming = { notificationId: 'upcoming', planVersionId: 'p3', triggerKind: 'date', firesAt: '2026-12-21T08:00:00.000Z' };
 
 describe('the reminders the library should still hold', () => {
   it('keeps repeating ones and one-offs still ahead', () => {
@@ -17,7 +17,9 @@ describe('the reminders the library should still hold', () => {
   });
 
   it('keeps a one-off whose time cannot be read', () => {
-    expect(stillExpected([{ notificationId: 'odd', triggerKind: 'date', firesAt: null }], now)).toHaveLength(1);
+    expect(
+      stillExpected([{ notificationId: 'odd', planVersionId: 'p4', triggerKind: 'date', firesAt: null }], now),
+    ).toHaveLength(1);
   });
 
   it('does not count a one-off that already fired as missing', () => {
@@ -28,5 +30,62 @@ describe('the reminders the library should still hold', () => {
   it('notices a reminder that should be pending and is not', () => {
     expect(libraryHoldsAll([daily, upcoming], new Set(['upcoming']), now)).toBe(false);
     expect(libraryHoldsAll([daily, upcoming], new Set(['daily']), now)).toBe(false);
+  });
+});
+
+describe('notifications the list does not know', () => {
+  it('finds what the library holds beyond the list', () => {
+    expect(strays([daily, upcoming], new Set(['daily', 'upcoming', 'left-over']))).toEqual(['left-over']);
+  });
+
+  it('finds nothing when the two agree, or the library holds less', () => {
+    expect(strays([daily, upcoming], new Set(['daily', 'upcoming']))).toEqual([]);
+    // A fired one-off the library already deleted is the other direction, not a stray.
+    expect(strays([daily, fired], new Set(['daily']))).toEqual([]);
+  });
+});
+
+describe('a reminder armed more than once', () => {
+  const slots = new Map([
+    ['p1', 1],
+    ['p2', 3],
+  ]);
+
+  const copy = (row: ArmedReminder, id: string): ArmedReminder => ({ ...row, notificationId: id });
+
+  it('finds the 2026-12-21 phone: three daily triggers for each of three plans', () => {
+    const rows: ArmedReminder[] = [];
+    for (const plan of ['a', 'b', 'c']) {
+      for (const n of [1, 2, 3]) {
+        rows.push({ notificationId: `${plan}${n}`, planVersionId: plan, triggerKind: 'daily', firesAt: null });
+      }
+    }
+
+    const oneEach = new Map([
+      ['a', 1],
+      ['b', 1],
+      ['c', 1],
+    ]);
+    expect(armedTwice(rows, oneEach)).toBe(true);
+    expect(armedTwice(rows.filter((row) => row.notificationId.endsWith('1')), oneEach)).toBe(false);
+  });
+
+  it('allows one weekly trigger per selected weekday, and no more', () => {
+    const three = [copy(weekly, 'w1'), copy(weekly, 'w2'), copy(weekly, 'w3')];
+    expect(armedTwice(three, slots)).toBe(false);
+    expect(armedTwice([...three, copy(weekly, 'w4')], slots)).toBe(true);
+  });
+
+  it('finds two one-offs for the same version at the same instant', () => {
+    expect(armedTwice([upcoming, copy(upcoming, 'again')], slots)).toBe(true);
+    expect(armedTwice([upcoming, fired], slots)).toBe(false);
+  });
+
+  it('treats a repeating trigger for a version that needs none as one too many', () => {
+    expect(armedTwice([{ ...daily, planVersionId: 'gone' }], slots)).toBe(true);
+  });
+
+  it('accepts what the arming loop itself produces', () => {
+    expect(armedTwice([daily, copy(weekly, 'w1'), copy(weekly, 'w2'), fired, upcoming], slots)).toBe(false);
   });
 });

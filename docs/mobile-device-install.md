@@ -121,6 +121,23 @@ time):
 5. Permission: Settings → Apps → İlaç Takip → Notifications off, open the app (Today shows
    reminders off), back on, open the app: the reminders are armed again at once.
 
+## Checking reminders after a force stop
+
+A force stop (Settings → Apps → İlaç Takip → *Force stop*, `am force-stop`, or a battery
+manager doing the same) removes every alarm the app set, and the notification library
+still lists them. Since `device/force-stop-recovery` the app keeps a marker that the same
+force stop removes (a JobScheduler job that never runs) and, when it is gone, re-arms
+everything the next time it is opened. Android starts nothing of a force-stopped app by
+itself, so until then nothing can fire.
+
+1. With reminders armed (`adb shell dumpsys alarm | findstr rapidconfigs` lists them),
+   `adb shell dumpsys jobscheduler | findstr rapidconfigs` lists the marker job
+   (`AlarmGuardService`).
+2. `adb shell am force-stop com.rapidconfigs.medicationtracker`: both lists are empty.
+3. Open the app once: the alarms are listed again at the same times, and so is the marker.
+4. Reboot with "App launch" on automatic management: the marker is still listed after the
+   reboot (it is persisted); whether the alarms come back is the reboot check above.
+
 ## Updating
 
 Run step 3 again. The same computer signs with the same debug keystore, so the new build

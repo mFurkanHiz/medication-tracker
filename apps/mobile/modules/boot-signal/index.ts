@@ -11,7 +11,12 @@ export type NativeBootMark = {
   announcedBootEpochMs: number;
 };
 
-type BootSignalModule = { getBootMark(): NativeBootMark | null };
+type BootSignalModule = {
+  getBootMark(): NativeBootMark | null;
+  // Absent from a build made before the alarm guard existed.
+  isAlarmGuardPresent?(): boolean | null;
+  armAlarmGuard?(): boolean;
+};
 
 // Android only. Elsewhere (iOS, the web, tests) the module is absent and the app behaves
 // as it did before it existed.
@@ -26,5 +31,35 @@ export function readNativeBootMark(): NativeBootMark | null {
     return native.getBootMark();
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether the marker armed next to the reminders is still there: false once the app was
+ * force-stopped, which removed the reminders' alarms too. Null when it cannot be told.
+ */
+export function readNativeAlarmGuard(): boolean | null {
+  if (!native?.isAlarmGuardPresent) {
+    return null;
+  }
+
+  try {
+    const present = native.isAlarmGuardPresent();
+    return typeof present === 'boolean' ? present : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Places the marker; true when it is in place afterwards. */
+export function armNativeAlarmGuard(): boolean {
+  if (!native?.armAlarmGuard) {
+    return false;
+  }
+
+  try {
+    return native.armAlarmGuard() === true;
+  } catch {
+    return false;
   }
 }

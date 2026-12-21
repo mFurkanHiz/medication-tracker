@@ -216,7 +216,7 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      version armed before its start date got one-off reminders and, once it started,
      never a repeating trigger, so it went silent when they ran out. Unit tests only; the
      duplicate state cannot be recreated on the phone without the old build.
-   - **Auto-launch note, 2026-12-22 (`mobile/autostart-note`).** What PR #72 cannot do
+   - **Auto-launch note, 2026-12-22 (PR #76).** What PR #72 cannot do
      is start an app the maker will not start. On Huawei/Honor, Xiaomi/Redmi/POCO,
      OPPO/realme/OnePlus and vivo phones the Today screen now names the auto-launch
      setting (TR/EN, dismissible) while reminders are on

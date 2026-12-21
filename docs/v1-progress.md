@@ -93,12 +93,13 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install
    per that runbook, then the physical-device acceptance rows (28, 29), then the
    `mobile-v1.0.1` tag.
-   **Where the device work stands, 2026-12-22:** reboot recovery (PR #72) and force-stop
-   recovery (PR #73) are merged and were seen working on the phone; the duplicate
-   reminders an older build left (PR #74) and the auto-launch note are in review. Still
-   to run on the phone: permission revoke, time-zone change and DST, so rows 28 and 29
-   stay `DEFERRED` (ADR 0015) and `mobile-v1.0.1` is not tagged. Details under *Device
-   evidence* below.
+   **Where the device work stands, 2026-12-22:** every part of row 29 has now been run on
+   the phone (reboot, force stop, app update, permission, time zone, DST, offline), and
+   PR #72, #73, #74 and #76 are merged. Rows 28 and 29 stay `DEFERRED` in the V1 table:
+   V1 (`v1.0.1`) did not deliver them, and ADR 0015 says the table must keep showing
+   that. How to record the later delivery (an amendment to ADR 0015 and `DONE`, or a
+   note beside `DEFERRED`) and the `mobile-v1.0.1` tag are the owner's decisions; neither
+   is done. Details under *Device evidence* below.
    **Device session, 2026-10-11 (in progress):** `v1.0.1` tag pushed (`a6cb4b8` → `214dee4`).
    Release APK of main `43b2e90` built on the owner's Windows computer and installed over
    USB on a Huawei SNE-LX1 (EMUI 12, Android 10); it replaced a debug build `1.0.0` from
@@ -222,6 +223,37 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      setting (TR/EN, dismissible) while reminders are on
      (`src/notifications/autostart.ts`). Unit tests for the maker matching; not yet seen
      on the phone.
+   - **Row 29 on the phone, 2026-12-22 (CML-109, with the owner).** `main` at `c495e70`
+     (PR #74, #75, #76) installed over the PR #74 build; checked with `dumpsys alarm` and
+     `dumpsys notification`, settings changed over adb and put back afterwards.
+     - *App update:* the PR #74 build over 1.0.1 and then `main` over it, each with
+       `adb install -r`: the three alarms kept their notification identifiers (the same
+       `PendingIntentRecord`s); only the library's own `MY_PACKAGE_REPLACED` re-arm made
+       new alarm objects. Two more opens left the alarm objects themselves unchanged, so
+       PR #74 does not rebuild on every open.
+     - *Auto-launch note:* shown on Today on this Huawei; `Anladım` dismissed it and it
+       stayed dismissed after reopening.
+     - *Permission:* app notifications off in Settings: the next open showed
+       `Hatırlatıcılar kapalı` and AlarmManager held no alarm of the app (three before).
+       On again: the next open re-armed 01:43, 01:54 and 02:07 (new identifiers, the
+       plan signature having been forgotten) and showed `3 planlı hatırlatıcı`.
+     - *Time zone:* automatic zone off, Europe/Istanbul to Europe/London with the app
+       running; the alarms did not move by themselves (absolute instants). On the next
+       foreground the app saw the new zone (Hermes picked it up without a restart) and
+       re-armed the Istanbul plans as one-off reminders at their Istanbul minute, 22:43,
+       22:54 and 23:07 UTC for 14 days: `42 planlı hatırlatıcı`.
+     - *DST, offline:* a daily 02:05 plan created on the phone in Europe/London (repeating
+       trigger). App notifications off, automatic time off, clock set to 2027-03-28
+       00:58 GMT (the 42 one-off alarms now in the past went off while blocked; none
+       reached the screen), notifications on again, Wi-Fi and mobile data off. The only
+       alarm left was 2027-03-28 01:05 UTC, that is 02:05 BST after the 01:00 UTC change;
+       `İlaç zamanı` was posted by 02:05:42 BST with no network, and the next alarm was
+       2027-03-29 01:05 UTC. Then the clock, zone and network went back to automatic, the
+       test plan was ended on the phone (`Planı sonlandır`, last day 2026-12-21, synced),
+       and the app returned to the three daily Istanbul alarms with `3 planlı
+       hatırlatıcı`.
+     - Not run: Android 12+ (inexact alarms without `SCHEDULE_EXACT_ALARM`); the phone is
+       Android 10.
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).
 3. **Rotation, when wanted:** re-running the *Apply least privilege* workflow (dispatch

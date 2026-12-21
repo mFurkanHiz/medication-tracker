@@ -38,3 +38,6 @@ TestResults/
 
 # Cygwin/MSYS crash dumps
 *.stackdump
+
+# Native build output of local Expo modules (built from apps/mobile/android).
+apps/mobile/modules/*/android/build/

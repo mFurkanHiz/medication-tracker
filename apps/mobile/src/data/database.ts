@@ -477,6 +477,8 @@ export const META = {
   reminderTimeZone: 'reminderTimeZone',
   /** A hash of the plan set, so reminders are only rebuilt when something changed. */
   reminderSignature: 'reminderSignature',
+  /** The boot the reminders' alarms belong to (count and time), to recognise an unannounced reboot. */
+  reminderBootMark: 'reminderBootMark',
   /** The last reports the server answered with, so the screen has something offline. */
   reportsCache: 'reportsCache',
 } as const;

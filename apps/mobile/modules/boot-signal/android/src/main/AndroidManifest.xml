@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!--
+      Records which boot the system announced to this app. The app compares it with the
+      boot it is running in: if the phone restarted and the announcement never arrived
+      (some vendors withhold it from apps not allowed to start by themselves), the
+      notification library could not re-arm the reminders either, so the app does.
+      The same actions expo-notifications listens to; RECEIVE_BOOT_COMPLETED is declared
+      in app.json.
+    -->
+    <receiver
+      android:name="expo.modules.bootsignal.BootSignalReceiver"
+      android:enabled="true"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

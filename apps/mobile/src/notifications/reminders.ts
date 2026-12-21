@@ -1,11 +1,12 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { readNativeBootMark } from '../../modules/boot-signal';
+import { armNativeAlarmGuard, readNativeAlarmGuard, readNativeBootMark } from '../../modules/boot-signal';
 import { META, readMeta, writeMeta } from '../data/database';
 import type { Translate } from '../lib/i18n';
 import { serialized } from '../lib/serial';
 import { alarmsLostSince, parseBoot, serializeBoot, toBootMark } from './boot';
+import { GUARD_ARMED, alarmsStoppedSince } from './guard';
 import { libraryHoldsAll, stillExpected, type ArmedReminder } from './live';
 import {
   canRepeatOnDevice,
@@ -38,6 +39,12 @@ import {
  * to tomorrow (why a timed re-arm was withdrawn from PR #71). Until the app is opened, a
  * phone whose vendor withholds the announcement stays silent: allowing the app to start by
  * itself (EMUI: Battery → App launch) is what closes that gap.
+ *
+ * A force stop removes the alarms too, and nothing announces that either (owner's Huawei,
+ * 2026-12-21: AlarmManager empty, the Today screen still counting three reminders). The
+ * reconcile places a marker the same force stop removes (`./guard`) and re-arms everything
+ * when the marker it placed is gone. Until the app is opened again nothing can run: Android
+ * starts nothing of a force-stopped app by itself.
  *
  * What it does **not** handle, and this module therefore must:
  *  - **Time-zone changes.** There is no `TIMEZONE_CHANGED` receiver. A repeating
@@ -173,14 +180,29 @@ async function reconcileRemindersNow(
   const previousZone = await readMeta(db, META.reminderTimeZone);
   const currentBoot = toBootMark(readNativeBootMark());
   const storedBoot = await readMeta(db, META.reminderBootMark);
-  const alarmsLost = alarmsLostSince(parseBoot(storedBoot), currentBoot);
-  // The boot the alarms now belong to: rebuilt below in this boot, or, when the reconcile
-  // leaves them alone, re-armed by the library in this boot or untouched since.
-  const rememberBoot = async () => {
+  const guardPresent = readNativeAlarmGuard();
+  const armedWithGuard = (await readMeta(db, META.reminderAlarmGuard)) === GUARD_ARMED;
+  const alarmsLost =
+    alarmsLostSince(parseBoot(storedBoot), currentBoot) || alarmsStoppedSince(armedWithGuard, guardPresent);
+  // Called once the alarms are in place. Records the boot they now belong to (rebuilt below
+  // in this boot, or, when the reconcile leaves them alone, re-armed by the library in this
+  // boot or untouched since), then places the force-stop marker. The marker goes in after
+  // the alarms, so a force stop between the two is still caught on the next reconcile.
+  const rememberArming = async () => {
     if (currentBoot !== null) {
       const value = serializeBoot(currentBoot);
       if (value !== storedBoot) {
         await writeMeta(db, META.reminderBootMark, value);
+      }
+    }
+
+    // Only when the marker is known to be gone, or was never placed: with an unreadable
+    // answer a marker placed earlier is left as it is, so a later reconcile that can read
+    // it still sees a force stop instead of a fresh marker hiding it.
+    if (guardPresent === false || !armedWithGuard) {
+      // Arming is a no-op when the marker is already pending; recorded once it is in place.
+      if (armNativeAlarmGuard() && !armedWithGuard) {
+        await writeMeta(db, META.reminderAlarmGuard, GUARD_ARMED);
       }
     }
   };
@@ -189,8 +211,8 @@ async function reconcileRemindersNow(
     'SELECT notification_id AS notificationId, trigger_kind AS triggerKind, fires_at AS firesAt FROM reminders',
   );
 
-  // After an unannounced reboot the OS alarms are gone whatever the library's list says,
-  // so nothing short of arming again is enough.
+  // After an unannounced reboot or a force stop the OS alarms are gone whatever the
+  // library's list says, so nothing short of arming again is enough.
   if (!alarmsLost && signature === previousSignature && deviceZone === previousZone) {
     const live = await Notifications.getAllScheduledNotificationsAsync();
     const liveIds = new Set(live.map((request) => request.identifier));
@@ -200,7 +222,7 @@ async function reconcileRemindersNow(
     // changed. Leave it alone: a rebuild would cancel live alarms, including a deferred
     // one that is due but not yet delivered.
     if (libraryHoldsAll(known, liveIds, now) && !(await needsTopUp(db, plans, deviceZone, now))) {
-      await rememberBoot();
+      await rememberArming();
       return {
         permitted: true,
         scheduled: stillExpected(known, now).length,
@@ -274,7 +296,7 @@ async function reconcileRemindersNow(
 
   await writeMeta(db, META.reminderSignature, signature);
   await writeMeta(db, META.reminderTimeZone, deviceZone);
-  await rememberBoot();
+  await rememberArming();
 
   return { permitted: true, scheduled, skippedWithoutTime };
 }

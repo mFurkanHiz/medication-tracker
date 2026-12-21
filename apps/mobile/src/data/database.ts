@@ -479,6 +479,8 @@ export const META = {
   reminderSignature: 'reminderSignature',
   /** The boot the reminders' alarms belong to (count and time), to recognise an unannounced reboot. */
   reminderBootMark: 'reminderBootMark',
+  /** Set once the force-stop marker was placed next to the reminders, to recognise a force stop. */
+  reminderAlarmGuard: 'reminderAlarmGuard',
   /** The last reports the server answered with, so the screen has something offline. */
   reportsCache: 'reportsCache',
 } as const;

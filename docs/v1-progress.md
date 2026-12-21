@@ -164,6 +164,37 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      reminder the app was cancelling at that moment; a plan whose scheduling failed is not
      retried until something else changes. Phone steps:
      `docs/mobile-device-install.md`, "Checking reminders after a reboot".
+   - **Reboot recovery on the phone, 2026-12-21 (PR #72 merged as `72ed4a2`).** Same
+     Huawei, release 1.0.1 from `118bdbd`, installed over 1.0.0 with `adb install -r`. Before
+     the install the 1.0.0 build held no alarm (lost at an earlier boot). EMUI keeps
+     `boot_count` (55 → 56 → 57), so the count, not the boot time, decided. With "App
+     launch" on automatic: `adb reboot`, app not opened, `dumpsys alarm` empty; opening the
+     app re-armed 01:43, 01:54 and 02:07. With "App launch" managed manually (auto-launch,
+     secondary launch, run in background on): `adb reboot`, app not opened, the three
+     alarms came back by themselves (`BOOT_COMPLETED` reached the app about four minutes
+     after the unlock); opening the app left the same alarm objects in place. Not run:
+     permission revoke, time-zone change, DST, so rows 28 and 29 stay open. Found on the
+     way: right after signing in AlarmManager held nine alarms for the three doses (three
+     each); the next rebuild left three. Not yet explained.
+   - **Force-stop recovery, 2026-12-21 (`device/force-stop-recovery`).** The same device
+     run found that `am force-stop` removes every alarm of the app and the app never
+     noticed: reopened, it showed `3 planlı hatırlatıcı` with AlarmManager empty. A battery
+     manager that force-stops the app does the same. The `boot-signal` module now keeps a
+     marker the same force stop removes: one persisted JobScheduler job that never runs
+     (`AlarmGuard`, ten-year minimum latency). AOSP (android-10.0.0_r47, 14.0.0_r1,
+     15.0.0_r1, main) cancels an app's own jobs, persisted ones included, on the
+     `ACTION_PACKAGE_RESTARTED` a force stop sends, and `getPendingJob` reads that store
+     directly; a `PendingIntent` `FLAG_NO_CREATE` check was rejected because a force stop
+     does not cancel the app's PendingIntents (they linger until garbage collected). A
+     persisted job survives a reboot, so reboots stay `boot.ts`'s question. The reconcile
+     places the marker after arming and rebuilds when a marker it placed is gone
+     (`src/notifications/guard.ts`); the first run of the build only places it. On the
+     phone: the marker job listed after the first open; `am force-stop` emptied both the
+     alarms and the job; opening the app re-armed 01:43, 01:54 and 02:07 and the marker.
+     What it cannot do: nothing of a force-stopped app runs until it is opened again.
+     Updating the app over itself kept the alarms (`adb install -r`: three before, three
+     after). Phone steps: `docs/mobile-device-install.md`, "Checking reminders after a
+     force stop".
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).
 3. **Rotation, when wanted:** re-running the *Apply least privilege* workflow (dispatch

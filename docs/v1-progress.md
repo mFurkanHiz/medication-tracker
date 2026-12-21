@@ -93,6 +93,12 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install
    per that runbook, then the physical-device acceptance rows (28, 29), then the
    `mobile-v1.0.1` tag.
+   **Where the device work stands, 2026-12-22:** reboot recovery (PR #72) and force-stop
+   recovery (PR #73) are merged and were seen working on the phone; the duplicate
+   reminders an older build left (PR #74) and the auto-launch note are in review. Still
+   to run on the phone: permission revoke, time-zone change and DST, so rows 28 and 29
+   stay `DEFERRED` (ADR 0015) and `mobile-v1.0.1` is not tagged. Details under *Device
+   evidence* below.
    **Device session, 2026-10-11 (in progress):** `v1.0.1` tag pushed (`a6cb4b8` → `214dee4`).
    Release APK of main `43b2e90` built on the owner's Windows computer and installed over
    USB on a Huawei SNE-LX1 (EMUI 12, Android 10); it replaced a debug build `1.0.0` from
@@ -113,7 +119,7 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    | Survives app termination | `am force-stop`, relaunch: the pending record and the dose card are still there. |
    | Repeated sync | Reconnected and synced twice: History shows one `Alındı` and one `-1`; the server holds one allocation for it. This shows a second sync adds nothing; it does not exercise a replay of the same key after a lost response (the outbox row is deleted once acknowledged, so the second sync sent nothing). |
    | Doze | `dumpsys deviceidle force-idle` (state `IDLE`, screen off): the 02:07 reminder posted at 02:07:02. |
-   | Reboot | **Failed on this phone.** After `adb reboot` the app was never started and `dumpsys alarm` held no alarm for it; the 01:54 reminder did not fire (nothing by 02:00). Opening the app showed `2 planlı hatırlatıcı` while AlarmManager held none: the screen read the library's own stored list, which a reboot leaves intact. Cause of the missing boot broadcast not yet isolated (EMUI auto-launch is the suspect). |
+   | Reboot | **Failed on this phone on 2026-10-12; fixed and seen working on it on 2026-12-21 (PR #72, below).** On 2026-10-12: after `adb reboot` the app was never started and `dumpsys alarm` held no alarm for it; the 01:54 reminder did not fire (nothing by 02:00). Opening the app showed `2 planlı hatırlatıcı` while AlarmManager held none: the screen read the library's own stored list, which a reboot leaves intact. The cause was isolated on 2026-12-21: with EMUI "App launch" on automatic the app gets no boot broadcast; with it managed manually the alarms came back by themselves. |
    | Permission revoke, time-zone change, DST, app update | Not yet run: changing system settings is done by the owner on the phone. The Doze run was on API 29, where `SCHEDULE_EXACT_ALARM` does not exist; the inexact-alarm limitation on API 31+ is untested. |
 
    Defects found by the device and fixed:
@@ -130,11 +136,11 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      `Shell` rendered inside the provider; `shell-structure.test.ts` pins it. Also: a tap on
      Save while the keyboard was open only dismissed the keyboard, so every form needed two
      taps (`keyboardShouldPersistTaps` on the seven sheets).
-   - **Reboot recovery is not fixed.** An hourly re-arm was drafted in PR #71 and withdrawn
+   - **Reboot recovery was not fixed in PR #71** (superseded by PR #72, 2026-12-21, below). An hourly re-arm was drafted in PR #71 and withdrawn
      before merge (2026-12-19 review): on Android 12+ alarms are inexact, so cancelling and
      re-arming after the nominal minute could drop that day's reminder, and two overlapping
-     reconciles could arm everything twice. It is a Backlog task; rows 28 and 29 stay
-     `DEFERRED` and `mobile-v1.0.1` is not tagged.
+     reconciles could arm everything twice. Rows 28 and 29 stay `DEFERRED` (ADR 0015)
+     and `mobile-v1.0.1` is not tagged.
    - **Reboot recovery, 2026-12-20 (PR on `device/reboot-recovery`, not merged until it is
      seen on the phone):** a local native module (`apps/mobile/modules/boot-signal`) reports
      the boot the phone runs in (Android's `Settings.Global.BOOT_COUNT`, with the wall-clock
@@ -175,8 +181,8 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      after the unlock); opening the app left the same alarm objects in place. Not run:
      permission revoke, time-zone change, DST, so rows 28 and 29 stay open. Found on the
      way: right after signing in AlarmManager held nine alarms for the three doses (three
-     each); the next rebuild left three. Not yet explained.
-   - **Force-stop recovery, 2026-12-21 (`device/force-stop-recovery`).** The same device
+     each); the next rebuild left three. Explained and fixed in PR #74 (below).
+   - **Force-stop recovery, 2026-12-21 (PR #73 merged as `cb434c2`).** The same device
      run found that `am force-stop` removes every alarm of the app and the app never
      noticed: reopened, it showed `3 planlı hatırlatıcı` with AlarmManager empty. A battery
      manager that force-stops the app does the same. The `boot-signal` module now keeps a
@@ -195,6 +201,27 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
      Updating the app over itself kept the alarms (`adb install -r`: three before, three
      after). Phone steps: `docs/mobile-device-install.md`, "Checking reminders after a
      force stop".
+   - **Duplicate reminders after updating, 2026-12-21 (PR #74, open: merged after a
+     check on the phone that the owner approves).** The nine alarms above were three
+     copies of each reminder, left by the 1.0.0 build: before PR #72 reconciles could
+     overlap, each clearing the list and then each arming every plan. `signatureFor` is
+     the same in every build and the plans had not changed, so 1.0.1 took the
+     unchanged-signature shortcut and kept all nine rows; the library's
+     `MY_PACKAGE_REPLACED` re-arm then put all nine into AlarmManager. The first full
+     rebuild (after an unannounced reboot) left three. The shortcut now also requires
+     that the library holds nothing the reminder list does not know and that each plan
+     version holds exactly the repeating triggers it needs today
+     (`src/notifications/live.ts`), and a rebuild cancels everything the library still
+     holds. Review found an older defect in the same check, fixed in the same PR: a
+     version armed before its start date got one-off reminders and, once it started,
+     never a repeating trigger, so it went silent when they ran out. Unit tests only; the
+     duplicate state cannot be recreated on the phone without the old build.
+   - **Auto-launch note, 2026-12-22 (PR #76).** What PR #72 cannot do
+     is start an app the maker will not start. On Huawei/Honor, Xiaomi/Redmi/POCO,
+     OPPO/realme/OnePlus and vivo phones the Today screen now names the auto-launch
+     setting (TR/EN, dismissible) while reminders are on
+     (`src/notifications/autostart.ts`). Unit tests for the maker matching; not yet seen
+     on the phone.
    - Not defects: the dev-only `expo-notifications: Custom sound 'default' not found`
      console error (the channel does get the system default sound).
 3. **Rotation, when wanted:** re-running the *Apply least privilege* workflow (dispatch

@@ -80,8 +80,9 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
    additions the phone needed (PRs #64 to #68) are a MINOR change under ADR 0017
    (`docs/releases/v1.1.0.md`). The phone stays at `1.0.1` until the parity list below is
    empty for its screens. That happened with part 11, which needs the `v1.2.0` server:
-   since PR #86 the app reports `1.2.0` and the release is tagged `mobile-v1.2.0`
-   (ADR 0017 rule 2: the number is the server version it is at parity with).
+   since PR #86 the app reports `1.2.0`, and the release will be tagged `mobile-v1.2.0`
+   once that build passes on the device (ADR 0017 rule 2: the number is the server
+   version it is at parity with).
    Then the plans, stock, people and history surfaces, and later reports, export and
    counting, as their own slices — the owner's priority is closing the gap to the web.
 

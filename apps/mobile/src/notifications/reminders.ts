@@ -176,7 +176,7 @@ async function reconcileRemindersNow(
   await ensureChannelAsync(t);
 
   const deviceZone = resolveDeviceZone();
-  const signature = signatureFor(plans, t);
+  const signature = signatureFor(plans);
   const previousSignature = await readMeta(db, META.reminderSignature);
   const previousZone = await readMeta(db, META.reminderTimeZone);
   const currentBoot = toBootMark(readNativeBootMark());
@@ -461,14 +461,14 @@ function upcomingInstants(rule: DueRule, zone: string, hour: number, minute: num
 }
 
 /**
- * A stable fingerprint of everything an armed reminder depends on — its schedule and its
- * words ({@link planSignature}) — so an unchanged plan set costs one string comparison
- * instead of a full reschedule.
+ * A stable fingerprint of everything an armed reminder depends on — its schedule and the
+ * plan's words in it ({@link planSignature}) — so an unchanged plan set costs one string
+ * comparison instead of a full reschedule.
  */
-function signatureFor(plans: readonly ReminderPlan[], t: Translate): string {
+function signatureFor(plans: readonly ReminderPlan[]): string {
   return plans
     .filter(schedulable)
-    .map((plan) => planSignature(plan, t))
+    .map(planSignature)
     .sort()
     .join('|');
 }

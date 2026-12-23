@@ -148,6 +148,23 @@ different signature and Android refuses it as an update: uninstall ours first
 (`adb uninstall com.rapidconfigs.medicationtracker`), which also discards the device's
 local database and any queued doses — sync before doing that.
 
+## Keeping a device session short
+
+The owner's rule, 2026-12-23: a device test never takes hours.
+- **Timing.** Every event under test is scheduled 1 to 30 minutes from now. One session
+  with the phone aims at 30 minutes or less, and never more than an hour.
+- **Long intervals.** A next-day event, a weekly pattern or a DST change is not waited
+  for in real time. Either choose times that put the event a few minutes away, or move
+  the clock and the zone from the shell (`service call alarm 2` / `3`, with `auto_time`
+  off). Otherwise prove it with the unit and integration tests and a `dumpsys alarm`
+  dump.
+- **Evidence.** Use `dumpsys notification` (history), `dumpsys alarm`, `logcat` and the
+  app's own log lines. To show that a reminder must *not* come, it is enough that its
+  alarm is not in the schedule; nobody waits hours for silence.
+- **Asking the owner.** Nobody asks the owner to leave the phone connected until a time,
+  or to wait. If the phone is not connected, that goes to the coordinator, who hands the
+  phone between projects.
+
 ## Development loop, when needed
 
 `pnpm --filter mobile android:device` builds the debug variant and starts Metro on the

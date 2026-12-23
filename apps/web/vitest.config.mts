@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
  * The web client's test runner.
  *
  * Vitest with React Testing Library is what the installed Next version's own guidance
- * recommends (`node_modules/next/dist/docs/01-app/02-guides/testing/vitest.md`), so the
+ * recommends (`node_modules/next/dist/docs/app/guides/testing/vitest.md`), so the
  * dependency list is that document's rather than a guess.
  *
  * One deviation from it, on the installed Vite's own advice: that document adds

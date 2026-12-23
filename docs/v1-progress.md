@@ -115,9 +115,12 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    makes a reminder's signature include its words, and sets the phone to `1.2.0`
    (ADR 0017: the phone is at parity with the `v1.2.0` server). **Dependencies
    (PR #85):** Next 16.5.3, Expo 57.0.34 patches, and vite and minimatch floors;
-   `pnpm audit` is clean. **Next exact slice:** a short device check of the PR #86 build
-   from main, then the `mobile-v1.2.0` tag on that commit, with
-   `docs/releases/mobile-v1.2.0.md`.
+   `pnpm audit` is clean, and the 96 open Dependabot alerts are all fixed. **Released
+   `mobile-v1.2.0` on 2026-12-24** at `00823b3` after a 3-minute device check of that
+   tree: About reads `v1.2.0`, and the add-stock sheet fills `1 2/5`
+   (`docs/releases/mobile-v1.2.0.md`). **Next exact slice:** the Backlog (If-Match
+   concurrency P2, untranslated unit names P3). The mobile halves of rows 34 and 37 are
+   still deferred.
 2. **On the owner's computer**, a second session takes over the device work (hand-off
    prompt and Devir Notu on the Notion project page, 2026-10-11). It does, in order: push the `v1.0.1`
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install

@@ -91,7 +91,12 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    governing-version rule; schema v8). Next, each as its own slice with typecheck and
    unit tests: editing on the phone (a person's name, a medicine's everyday fields, a
    plan's dose and schedule as a version appended by command), then archive and
-   restore, and plan deletion.
+   restore, and plan deletion. **2026-12-23 (Sprint 8):** person and medicine editing
+   and archive and restore are on the phone (schema v9; see
+   `docs/mobile-resume-plan.md`). The server became `v1.1.0` the same day. **Next exact
+   slice:** editing a plan's dose and schedule on the phone as a version appended by
+   command, then plan deletion. A device check of this slice takes about 15 minutes:
+   rename, edit, archive and restore once each, offline and back.
 2. **On the owner's computer**, a second session takes over the device work (hand-off
    prompt and Devir Notu on the Notion project page, 2026-10-11). It does, in order: push the `v1.0.1`
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install

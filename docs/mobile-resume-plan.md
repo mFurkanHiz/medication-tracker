@@ -134,8 +134,34 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
   source (allocation corrections); delete a plan made by mistake. The medicine sheet
   asks the everyday fields only; cautions and tags are the web's larger form, once the
   medicine has synced.
-- Next, if wanted: editing on the phone (the same shape as ending a plan: a version
-  appended by command); then archive and restore, and plan deletion.
+- **Sprint 8, 2026-12-23:** a person's name and a medicine's definition can be edited
+  on the phone, and people and medicines archived and restored, through the outbox.
+  - **What the medicine sheet sends.** It shows the add sheet's fields (name, form,
+    strength, usual box size, coverage). Everything else (brand, manufacturer,
+    ingredients, category, tags, notes, the five cautions, do-not-take-with tags) goes
+    back exactly as cached, because the server replaces the whole definition.
+  - **Schema v9** caches those fields. A row the phone has not refreshed since the
+    upgrade has no form, and the sheet refuses to edit it until the next sync, so blanks
+    never overwrite real cautions.
+  - **The unit.** It is kept while the form is unchanged; on a form change the server
+    derives it.
+  - **The box size** is seeded as exact text ("1/2", "1 2/5") so an unedited size goes
+    back as the same pair.
+  - **Archive** asks first, with the web's message. It pauses the plans and clears their
+    due doses on the phone, as the server's cascade does.
+  - **Restore** does not ask, and leaves the plans paused.
+  - **A plan whose person or medicine is archived** shows the web's "restore first" text
+    in place of pause/resume.
+  - **On the server**, archiving what is already archived, restoring a medicine that is
+    not archived, and a definition save that changes nothing are now no-ops. They write
+    no event and do not move the archive date, so a replay after a lost answer leaves no
+    trace.
+  - **Tests.** `MobileContractTests` pins the replays and that a definition sent back
+    whole from the workspace changes nothing.
+  - Not yet seen on a device.
+- **Still web-only:** editing a plan's dose and schedule (a version appended by
+  command), correcting a count or a dose's stock source, and deleting a plan. Next:
+  plan editing, then plan deletion.
 
 ## Known gap, closed (PR #68)
 

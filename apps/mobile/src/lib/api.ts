@@ -150,6 +150,33 @@ export type CreateMedicationRequest = {
   idempotencyKey: string;
 };
 
+/**
+ * A medicine's whole definition, as the server's PUT replaces it: every detail at once.
+ * The phone shows only the everyday fields and sends the rest back exactly as cached.
+ * `unit` null asks the server to derive it from the form.
+ */
+export type UpdateMedicationRequest = {
+  name: string;
+  form: string;
+  unit: string | null;
+  strength: string | null;
+  brand: string | null;
+  manufacturer: string | null;
+  activeIngredients: string[];
+  defaultPackageCapacityNumerator: number | null;
+  defaultPackageCapacityDenominator: number | null;
+  category: string | null;
+  tags: string[];
+  notes: string | null;
+  cautionDoNotTakeWith: string | null;
+  cautionFoodsToAvoid: string | null;
+  cautionThingsToDo: string | null;
+  cautionThingsToAvoid: string | null;
+  cautionWarning: string | null;
+  coverage: string;
+  doNotTakeWithTags: string[];
+};
+
 export type CreatePlanRequest = {
   id: string;
   personId: string;
@@ -195,6 +222,15 @@ export type WorkspacePlanVersion = {
   isPaused: boolean;
 };
 
+/** A medicine's caution notes, in the workspace's one wire shape. */
+export type WorkspaceCautions = {
+  doNotTakeWith: string | null;
+  foodsToAvoid: string | null;
+  thingsToDo: string | null;
+  thingsToAvoid: string | null;
+  warning: string | null;
+};
+
 export type WorkspaceResponse = {
   householdId: string;
   people: { id: string; name: string; isArchived: boolean }[];
@@ -211,6 +247,21 @@ export type WorkspaceResponse = {
     coverage?: string;
     /** The catalogue's usual box size; null when the household never said. */
     defaultPackageCapacity?: ApiQuantity | null;
+    /**
+     * The rest of the definition, read since schema v9 because the server replaces every
+     * detail at once and the edit sheet must send back what it does not show. Additive:
+     * an older server omits them, the phone caches no form, and the sheet refuses to edit.
+     */
+    form?: string;
+    brand?: string | null;
+    manufacturer?: string | null;
+    activeIngredients?: string[] | null;
+    category?: string | null;
+    tags?: string[] | null;
+    notes?: string | null;
+    doNotTakeWithTags?: string[] | null;
+    /** Null when the household recorded no caution, rather than five nulls. */
+    cautions?: WorkspaceCautions | null;
     packages: { view: WorkspacePackage; activeLoanId: string | null }[];
   }[];
   plans: {
@@ -599,6 +650,29 @@ export const api = {
 
   createMedication: (config: ApiConfig, household: string, body: CreateMedicationRequest) =>
     request<CreatedResponse>(config, `/households/${household}/medication-definitions`, { method: 'POST', body }),
+
+  renamePerson: (config: ApiConfig, household: string, personId: string, body: { name: string }) =>
+    request<void>(config, `/households/${household}/people/${personId}`, { method: 'PUT', body }),
+
+  /** Archives the person and pauses their plans; nothing is deleted. */
+  archivePerson: (config: ApiConfig, household: string, personId: string) =>
+    request<void>(config, `/households/${household}/people/${personId}`, { method: 'DELETE' }),
+
+  restorePerson: (config: ApiConfig, household: string, personId: string) =>
+    request<void>(config, `/households/${household}/people/${personId}/restore`, { method: 'POST', body: {} }),
+
+  updateMedication: (config: ApiConfig, household: string, medicationId: string, body: UpdateMedicationRequest) =>
+    request<void>(config, `/households/${household}/medication-definitions/${medicationId}`, { method: 'PUT', body }),
+
+  /** Archives the medicine and pauses its plans; its stock and history stay. */
+  archiveMedication: (config: ApiConfig, household: string, medicationId: string) =>
+    request<void>(config, `/households/${household}/medication-definitions/${medicationId}`, { method: 'DELETE' }),
+
+  restoreMedication: (config: ApiConfig, household: string, medicationId: string) =>
+    request<void>(config, `/households/${household}/medication-definitions/${medicationId}/restore`, {
+      method: 'POST',
+      body: {},
+    }),
 
   createPlan: (config: ApiConfig, household: string, body: CreatePlanRequest) =>
     request<CreatedResponse & { versionId: string | null }>(config, `/households/${household}/plans`, {

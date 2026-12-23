@@ -14,6 +14,7 @@ import {
   type RecordDoseRequest,
   type RetirePackageRequest,
   type SetPlanPausedRequest,
+  type UpdateMedicationRequest,
   type UpdatePackageRequest,
 } from '../lib/api';
 import { alreadyDone, carriesKeyInBody, interleave } from '../lib/commands';
@@ -165,7 +166,15 @@ export type CommandInput =
   /** The creates: `targetId` is the new row's id, the phone's own, and travels in the body too. */
   | { kind: 'person.create'; targetId: string; medicationId: null; body: Omit<CreatePersonRequest, 'idempotencyKey'> }
   | { kind: 'medication.create'; targetId: string; medicationId: string; body: Omit<CreateMedicationRequest, 'idempotencyKey'> }
-  | { kind: 'plan.create'; targetId: string; medicationId: string; body: Omit<CreatePlanRequest, 'idempotencyKey'> };
+  | { kind: 'plan.create'; targetId: string; medicationId: string; body: Omit<CreatePlanRequest, 'idempotencyKey'> }
+  /**
+   * The edits and archives: `targetId` is the person's or medicine's id. Not keyed in the
+   * body — a second send lands on the same state, as with a box's edit.
+   */
+  | { kind: 'person.update'; targetId: string; medicationId: null; body: { name: string } }
+  | { kind: 'person.archive' | 'person.restore'; targetId: string; medicationId: null; body: Record<string, never> }
+  | { kind: 'medication.update'; targetId: string; medicationId: string; body: UpdateMedicationRequest }
+  | { kind: 'medication.archive' | 'medication.restore'; targetId: string; medicationId: string; body: Record<string, never> };
 
 /**
  * Queues a command and applies what it will do to the cached snapshot, in one
@@ -395,6 +404,24 @@ async function sendCommand(
         break;
       case 'plan.create':
         await api.createPlan(config, householdId, body as CreatePlanRequest);
+        break;
+      case 'person.update':
+        await api.renamePerson(config, householdId, row.targetId, body as { name: string });
+        break;
+      case 'person.archive':
+        await api.archivePerson(config, householdId, row.targetId);
+        break;
+      case 'person.restore':
+        await api.restorePerson(config, householdId, row.targetId);
+        break;
+      case 'medication.update':
+        await api.updateMedication(config, householdId, row.targetId, body as UpdateMedicationRequest);
+        break;
+      case 'medication.archive':
+        await api.archiveMedication(config, householdId, row.targetId);
+        break;
+      case 'medication.restore':
+        await api.restoreMedication(config, householdId, row.targetId);
         break;
       default:
         // A kind this build does not know cannot be sent; shown rather than retried forever.

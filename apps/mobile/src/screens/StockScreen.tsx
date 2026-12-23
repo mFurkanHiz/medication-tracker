@@ -4,17 +4,28 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { listCommands, type CommandRow } from '../data/command-queue';
 import { dismissCommand, enqueueCommand } from '../data/outbox';
 import type { Session } from '../data/session';
-import { readPeople, readStockWithPackages, type PersonRow, type StockPackage, type StockRow } from '../data/snapshot';
+import {
+  readArchivedMedications,
+  readPeople,
+  readReminderPlans,
+  readStockWithPackages,
+  type ArchivedMedication,
+  type PersonRow,
+  type StockPackage,
+  type StockRow,
+} from '../data/snapshot';
 import { syncNow } from '../data/sync';
-import { describeCommand } from '../lib/commands';
+import { archiveMessage, describeCommand } from '../lib/commands';
 import { formatLocalDate, localDate } from '../lib/local-date';
 import type { MessageKey } from '../lib/i18n';
 import { formatQuantity, isPositive } from '../lib/quantity';
+import { reconcileReminders } from '../notifications/reminders';
 import { RefusedCommands } from '../ui/RefusedCommands';
 import { Badge, Button, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/theme';
 import { AddMedicationSheet } from './AddMedicationSheet';
 import { AddStockSheet } from './AddStockSheet';
 import { CountingSheet } from './CountingSheet';
+import { EditMedicationSheet } from './EditMedicationSheet';
 import { EditPackageSheet } from './EditPackageSheet';
 
 /**
@@ -27,18 +38,22 @@ import { EditPackageSheet } from './EditPackageSheet';
  * until the server gives one, so a box lent from the phone cannot be returned from the
  * phone until that sync. Counting opens its own sheet, and so does defining a new
  * medicine: it is on the phone at once, with no stock, under an id the phone chose.
+ * Editing a medicine's everyday fields and archiving it sit behind the medicine's own
+ * "other actions"; an archived medicine waits at the bottom, to be restored.
  */
 export function StockScreen({ session }: { session: Session }) {
   const { t, locale } = useTranslate();
   const db = useSQLiteContext();
 
   const [rows, setRows] = useState<StockRow[]>([]);
+  const [archived, setArchived] = useState<ArchivedMedication[]>([]);
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [queued, setQueued] = useState<CommandRow[]>([]);
   const [refused, setRefused] = useState<CommandRow[]>([]);
   const [adding, setAdding] = useState<StockRow | null>(null);
   const [defining, setDefining] = useState(false);
   const [editing, setEditing] = useState<{ row: StockRow; box: StockPackage } | null>(null);
+  const [editingMedication, setEditingMedication] = useState<string | null>(null);
   const [counting, setCounting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -53,6 +68,7 @@ export function StockScreen({ session }: { session: Session }) {
 
   const reload = useCallback(async () => {
     setRows(await readStockWithPackages(db));
+    setArchived(await readArchivedMedications(db));
     setPeople((await readPeople(db)).filter((person) => !person.isArchived));
     setQueued((await listCommands(db, 'queued')).filter(isStockCommand));
     setRefused((await listCommands(db, 'rejected')).filter(isStockCommand));
@@ -138,6 +154,20 @@ export function StockScreen({ session }: { session: Session }) {
     ]);
   }
 
+  /** Archive or restore a medicine: its plans change with it, so the phone's reminders follow now. */
+  async function queueArchive(medicationId: string, kind: 'medication.archive' | 'medication.restore') {
+    await enqueueCommand(db, { kind, targetId: medicationId, medicationId, body: {} }, new Date().toISOString());
+    await reconcileReminders(db, await readReminderPlans(db), t, new Date());
+    await afterQueued();
+  }
+
+  function archive(row: StockRow) {
+    Alert.alert(`${t('archiveMedication')} — ${row.name}`, archiveMessage('medication', row.standingPlanCount, t), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('confirm'), style: 'destructive', onPress: () => void queueArchive(row.id, 'medication.archive') },
+    ]);
+  }
+
   async function dismiss(idempotencyKey: string) {
     await dismissCommand(db, idempotencyKey);
     await reload();
@@ -192,6 +222,8 @@ export function StockScreen({ session }: { session: Session }) {
               people={people}
               queued={queued.filter((command) => command.medicationId === row.id)}
               onAddStock={() => setAdding(row)}
+              onEdit={() => setEditingMedication(row.id)}
+              onArchive={() => archive(row)}
               onBox={{
                 pin: (box) => void queueBox(row, box, 'package.pin'),
                 unpin: (box) => void queueBox(row, box, 'package.unpin'),
@@ -205,6 +237,37 @@ export function StockScreen({ session }: { session: Session }) {
             />
           ))
         )}
+
+        {archived.length > 0 ? (
+          <View style={styles.group}>
+            <Text style={styles.groupTitle}>{t('archived')}</Text>
+            {archived.map((medication) => (
+              <Card key={medication.id} style={styles.archived}>
+                <View style={styles.titleBody}>
+                  <Text style={styles.medication}>{medication.name}</Text>
+                  {medication.strength ? <Text style={styles.muted}>{medication.strength}</Text> : null}
+                </View>
+                <View style={styles.badges}>
+                  <Badge label={t('stateArchived')} />
+                  {queued
+                    .filter((command) => command.targetId === medication.id)
+                    .map((command) => (
+                      <Badge
+                        key={command.idempotencyKey}
+                        tone="warning"
+                        label={`${describeCommand(command.kind, JSON.parse(command.payload), t)} · ${t('queuedCommand')}`}
+                      />
+                    ))}
+                </View>
+                <Button
+                  tone="secondary"
+                  label={t('restoreMedication')}
+                  onPress={() => void queueArchive(medication.id, 'medication.restore')}
+                />
+              </Card>
+            ))}
+          </View>
+        ) : null}
       </ScrollView>
 
       {counting ? (
@@ -235,6 +298,17 @@ export function StockScreen({ session }: { session: Session }) {
           onClose={() => setAdding(null)}
           onQueued={() => {
             setAdding(null);
+            void afterQueued();
+          }}
+        />
+      ) : null}
+
+      {editingMedication ? (
+        <EditMedicationSheet
+          medicationId={editingMedication}
+          onClose={() => setEditingMedication(null)}
+          onQueued={() => {
+            setEditingMedication(null);
             void afterQueued();
           }}
         />
@@ -273,6 +347,8 @@ function MedicationCard({
   people,
   queued,
   onAddStock,
+  onEdit,
+  onArchive,
   onBox,
 }: {
   row: StockRow;
@@ -280,11 +356,22 @@ function MedicationCard({
   people: PersonRow[];
   queued: CommandRow[];
   onAddStock: () => void;
+  onEdit: () => void;
+  onArchive: () => void;
   onBox: BoxActions;
 }) {
   const { t } = useTranslate();
+  const [showOther, setShowOther] = useState(false);
   const unit = row.unit.toLowerCase();
-  const pendingStock = queued.filter((command) => command.kind === 'stock.add');
+  // Added stock and the medicine's own decisions (an edit, or a restore — with the archive before
+  // it, when both still wait) stay as lines under it until they sync.
+  const pendingLines = queued.filter(
+    (command) =>
+      command.kind === 'stock.add' ||
+      command.kind === 'medication.update' ||
+      command.kind === 'medication.archive' ||
+      command.kind === 'medication.restore',
+  );
   const pendingCreate = queued.some((command) => command.kind === 'medication.create' && command.targetId === row.id);
 
   return (
@@ -325,14 +412,31 @@ function MedicationCard({
         </Text>
       ) : null}
 
-      {pendingStock.map((command) => (
+      {pendingLines.map((command) => (
         <View key={command.idempotencyKey} style={styles.pendingRow}>
           <Text style={styles.pendingText}>{describeCommand(command.kind, JSON.parse(command.payload), t)}</Text>
           <Badge tone="warning" label={t('queuedCommand')} />
         </View>
       ))}
 
-      <Button tone="secondary" label={t('addStock')} onPress={onAddStock} />
+      <View style={styles.actions}>
+        <Button tone="secondary" label={t('addStock')} onPress={onAddStock} />
+        <Button
+          tone="quiet"
+          label={t('otherActions')}
+          accessibilityState={{ expanded: showOther }}
+          onPress={() => setShowOther((value) => !value)}
+        />
+      </View>
+
+      {showOther ? (
+        // The medicine's rarer decisions, behind a disclosure as on the web. Archiving
+        // asks first, and the medicine can be restored from the archived group below.
+        <View style={styles.actions}>
+          <Button tone="secondary" label={t('editMedication')} onPress={onEdit} />
+          <Button tone="danger" label={t('archiveMedication')} onPress={onArchive} />
+        </View>
+      ) : null}
     </Card>
   );
 }
@@ -526,4 +630,7 @@ const styles = StyleSheet.create({
   small: { minHeight: 40, paddingHorizontal: 12 },
   pendingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   pendingText: { flex: 1, fontSize: 14, fontWeight: '700', color: palette.ink },
+  group: { gap: 10 },
+  groupTitle: { fontSize: 16, fontWeight: '800', color: palette.ink, marginTop: 4 },
+  archived: { opacity: 0.7 },
 });

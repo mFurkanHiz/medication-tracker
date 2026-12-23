@@ -14,7 +14,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  */
 
 /** Bumped only for a change that needs a migration; see {@link migrateDatabase}. */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * The database file name.
@@ -71,6 +71,9 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
     if (version < 8) {
       await db.execAsync(MIGRATE_7_TO_8);
     }
+    if (version < 9) {
+      await db.execAsync(MIGRATE_8_TO_9);
+    }
   }
 
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -104,7 +107,23 @@ CREATE TABLE medications (
   coverage TEXT,
   -- The catalogue's usual box size, so adding stock can offer it as the default.
   default_capacity_numerator INTEGER,
-  default_capacity_denominator INTEGER CHECK(default_capacity_denominator IS NULL OR default_capacity_denominator > 0)
+  default_capacity_denominator INTEGER CHECK(default_capacity_denominator IS NULL OR default_capacity_denominator > 0),
+  -- The rest of the definition, which the edit sheet must send back whole, because the
+  -- server replaces every detail at once. The lists are JSON arrays. A null form means
+  -- the row was cached before these columns and has not been refreshed since.
+  form TEXT,
+  brand TEXT,
+  manufacturer TEXT,
+  active_ingredients TEXT NOT NULL DEFAULT '[]',
+  category TEXT,
+  tags TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  caution_do_not_take_with TEXT,
+  caution_foods_to_avoid TEXT,
+  caution_things_to_do TEXT,
+  caution_things_to_avoid TEXT,
+  caution_warning TEXT,
+  do_not_take_with_tags TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE packages (
@@ -467,6 +486,29 @@ CREATE TABLE plan_versions (
 );
 
 CREATE INDEX ix_plan_versions_plan ON plan_versions (plan_id, version_number);
+`;
+
+/**
+ * v8 → v9: the rest of a medicine's definition, which the edit sheet sends back whole.
+ *
+ * Nullable or defaulted columns the next sync fills; nothing a phone already holds is
+ * touched. Until that sync the form stays null, which is how the edit sheet knows the
+ * details are not on the phone yet and refuses to send blanks over them.
+ */
+const MIGRATE_8_TO_9 = `
+ALTER TABLE medications ADD COLUMN form TEXT;
+ALTER TABLE medications ADD COLUMN brand TEXT;
+ALTER TABLE medications ADD COLUMN manufacturer TEXT;
+ALTER TABLE medications ADD COLUMN active_ingredients TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE medications ADD COLUMN category TEXT;
+ALTER TABLE medications ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE medications ADD COLUMN notes TEXT;
+ALTER TABLE medications ADD COLUMN caution_do_not_take_with TEXT;
+ALTER TABLE medications ADD COLUMN caution_foods_to_avoid TEXT;
+ALTER TABLE medications ADD COLUMN caution_things_to_do TEXT;
+ALTER TABLE medications ADD COLUMN caution_things_to_avoid TEXT;
+ALTER TABLE medications ADD COLUMN caution_warning TEXT;
+ALTER TABLE medications ADD COLUMN do_not_take_with_tags TEXT NOT NULL DEFAULT '[]';
 `;
 
 /** Keys used in {@link snapshot_meta}. */

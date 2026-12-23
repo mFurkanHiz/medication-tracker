@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   alreadyDone,
+  archiveMessage,
   buildAddStock,
   buildCountLines,
   buildMedication,
+  buildMedicationUpdate,
   buildPerson,
   buildPlan,
   carriesKeyInBody,
@@ -13,9 +15,13 @@ import {
   interleave,
   isValidDay,
   isValidTime,
+  quantityInputText,
+  type MedicationDetails,
+  type MedicationForm,
   type PlanForm,
 } from './commands';
 import { dictionaries, type MessageKey } from './i18n';
+import { formatQuantity, parseQuantity } from './quantity';
 
 const t = (key: MessageKey) => dictionaries.tr[key];
 
@@ -399,5 +405,212 @@ describe('isValidTime', () => {
     expect(isValidTime('24:00')).toBe(false);
     expect(isValidTime('08:60')).toBe(false);
     expect(isValidTime('08:30:00')).toBe(false);
+  });
+});
+
+describe('the edits and archives', () => {
+  it("names each one in the web's words, a rename with the new name", () => {
+    expect(describeCommand('person.update', { name: 'Zeynep' }, t)).toBe('Adı değiştir: Zeynep');
+    expect(describeCommand('person.archive', {}, t)).toBe('Kişiyi arşivle');
+    expect(describeCommand('person.restore', {}, t)).toBe('Geri getir');
+    expect(describeCommand('medication.update', { name: 'Parol' }, t)).toBe('İlaç tanımını düzenle');
+    expect(describeCommand('medication.archive', {}, t)).toBe('İlacı arşivle');
+    expect(describeCommand('medication.restore', {}, t)).toBe('Arşivden çıkar');
+  });
+
+  it('keeps the key in the queue row only: a second send lands on the same state', () => {
+    for (const kind of [
+      'person.update', 'person.archive', 'person.restore', 'medication.update', 'medication.archive', 'medication.restore',
+    ]) {
+      expect(carriesKeyInBody(kind)).toBe(false);
+    }
+  });
+
+  it('treats a missing person or medicine as a refusal to show, not as done', () => {
+    expect(alreadyDone('person.archive', 'not_found')).toBe(false);
+    expect(alreadyDone('medication.archive', 'not_found')).toBe(false);
+  });
+
+  it('refuses a rename the server would refuse, by the same rule as a new person', () => {
+    expect(buildPerson(' Zeynep ')).toEqual({ ok: true, body: { name: 'Zeynep' } });
+    expect(buildPerson('')).toEqual({ ok: false, error: 'personNameRequired' });
+    expect(buildPerson('x'.repeat(160))).toMatchObject({ ok: true });
+    expect(buildPerson('x'.repeat(161))).toEqual({ ok: false, error: 'personNameRequired' });
+  });
+});
+
+describe('quantityInputText', () => {
+  it('reads back through parseQuantity as exactly the same amount', () => {
+    for (const value of [
+      { numerator: 20, denominator: 1 },
+      { numerator: 1, denominator: 2 },
+      { numerator: 3, denominator: 4 },
+      { numerator: 7, denominator: 5 },
+      { numerator: 15, denominator: 2 },
+    ]) {
+      expect(parseQuantity(quantityInputText(value))).toEqual(value);
+    }
+  });
+
+  it('writes what a person would type, never the display form', () => {
+    expect(quantityInputText({ numerator: 20, denominator: 1 })).toBe('20');
+    expect(quantityInputText({ numerator: 1, denominator: 2 })).toBe('1/2');
+    expect(quantityInputText({ numerator: 7, denominator: 5 })).toBe('1 2/5');
+    // The trap it avoids: the display form does not read back as the same amount.
+    expect(parseQuantity(formatQuantity({ numerator: 1, denominator: 2 }))).toBeNull();
+    expect(parseQuantity(formatQuantity({ numerator: 7, denominator: 5 }))).toEqual({ numerator: 12, denominator: 5 });
+  });
+});
+
+describe('buildMedicationUpdate', () => {
+  const cached: MedicationDetails = {
+    id: 'm1',
+    name: 'Parol',
+    form: 'Tablet',
+    unit: 'Tablet',
+    strength: '500 mg',
+    brand: 'Sentetik Marka',
+    manufacturer: 'Sentetik İlaç A.Ş.',
+    activeIngredients: ['parasetamol'],
+    defaultCapacity: { numerator: 1, denominator: 2 },
+    category: 'Ağrı kesici',
+    tags: ['ağrı', 'ateş'],
+    notes: 'Mutfak dolabında',
+    cautionDoNotTakeWith: 'Başka parasetamol',
+    cautionFoodsToAvoid: 'Alkol',
+    cautionThingsToDo: 'Bol su için',
+    cautionThingsToAvoid: 'Aç karnına',
+    cautionWarning: 'Günde 4 g geçmeyin',
+    coverage: 'SelfPaid',
+    doNotTakeWithTags: ['parasetamol'],
+    detailsCached: true,
+  };
+
+  const shown = (details: MedicationDetails): MedicationForm => ({
+    name: details.name,
+    form: details.form ?? 'Tablet',
+    strength: details.strength ?? '',
+    capacity: details.defaultCapacity ? quantityInputText(details.defaultCapacity) : '',
+    coverage: details.coverage ?? 'Unspecified',
+  });
+
+  it('sends an untouched sheet back as the cached definition, whole', () => {
+    expect(buildMedicationUpdate(cached, shown(cached))).toEqual({
+      ok: true,
+      body: {
+        name: 'Parol',
+        form: 'Tablet',
+        unit: 'Tablet',
+        strength: '500 mg',
+        brand: 'Sentetik Marka',
+        manufacturer: 'Sentetik İlaç A.Ş.',
+        activeIngredients: ['parasetamol'],
+        defaultPackageCapacityNumerator: 1,
+        defaultPackageCapacityDenominator: 2,
+        category: 'Ağrı kesici',
+        tags: ['ağrı', 'ateş'],
+        notes: 'Mutfak dolabında',
+        cautionDoNotTakeWith: 'Başka parasetamol',
+        cautionFoodsToAvoid: 'Alkol',
+        cautionThingsToDo: 'Bol su için',
+        cautionThingsToAvoid: 'Aç karnına',
+        cautionWarning: 'Günde 4 g geçmeyin',
+        coverage: 'SelfPaid',
+        doNotTakeWithTags: ['parasetamol'],
+      },
+    });
+  });
+
+  it('carries the hidden details verbatim when the shown fields change', () => {
+    const outcome = buildMedicationUpdate(cached, { ...shown(cached), name: ' Parol Forte ', strength: '1 g', capacity: '1 2/5' });
+    expect(outcome).toMatchObject({
+      ok: true,
+      body: {
+        name: 'Parol Forte',
+        strength: '1 g',
+        defaultPackageCapacityNumerator: 7,
+        defaultPackageCapacityDenominator: 5,
+        brand: 'Sentetik Marka',
+        manufacturer: 'Sentetik İlaç A.Ş.',
+        tags: ['ağrı', 'ateş'],
+        cautionWarning: 'Günde 4 g geçmeyin',
+        doNotTakeWithTags: ['parasetamol'],
+      },
+    });
+  });
+
+  it('sends a medicine with no cautions back as five nulls', () => {
+    const plain: MedicationDetails = {
+      ...cached,
+      cautionDoNotTakeWith: null,
+      cautionFoodsToAvoid: null,
+      cautionThingsToDo: null,
+      cautionThingsToAvoid: null,
+      cautionWarning: null,
+    };
+    expect(buildMedicationUpdate(plain, shown(plain))).toMatchObject({
+      ok: true,
+      body: {
+        cautionDoNotTakeWith: null,
+        cautionFoodsToAvoid: null,
+        cautionThingsToDo: null,
+        cautionThingsToAvoid: null,
+        cautionWarning: null,
+      },
+    });
+  });
+
+  it('keeps the unit while the form stays, and lets the server derive it when the form changes', () => {
+    const liquid: MedicationDetails = { ...cached, form: 'OralLiquid', unit: 'Dose' };
+    expect(buildMedicationUpdate(liquid, shown(liquid))).toMatchObject({ ok: true, body: { form: 'OralLiquid', unit: 'Dose' } });
+    expect(buildMedicationUpdate(liquid, { ...shown(liquid), form: 'Drops' })).toMatchObject({
+      ok: true,
+      body: { form: 'Drops', unit: null },
+    });
+  });
+
+  it('sends blank shown fields as null', () => {
+    expect(buildMedicationUpdate(cached, { ...shown(cached), strength: '  ', capacity: '' })).toMatchObject({
+      ok: true,
+      body: { strength: null, defaultPackageCapacityNumerator: null, defaultPackageCapacityDenominator: null },
+    });
+  });
+
+  it('refuses exactly as the add sheet does', () => {
+    expect(buildMedicationUpdate(cached, { ...shown(cached), name: ' ' })).toEqual({ ok: false, error: 'medicationNameRequired' });
+    expect(buildMedicationUpdate(cached, { ...shown(cached), strength: 'x'.repeat(101) })).toEqual({
+      ok: false,
+      error: 'errorGeneric',
+    });
+    expect(buildMedicationUpdate(cached, { ...shown(cached), capacity: '0' })).toEqual({ ok: false, error: 'invalidAmount' });
+  });
+
+  it('sends nothing for a medicine whose details have not reached the phone', () => {
+    const unsynced: MedicationDetails = { ...cached, form: null, detailsCached: false };
+    expect(buildMedicationUpdate(unsynced, shown(unsynced))).toEqual({ ok: false, error: 'medicationDetailsNotSynced' });
+  });
+});
+
+describe('archiveMessage', () => {
+  it('says what archiving a person keeps and how many plans it pauses', () => {
+    expect(archiveMessage('person', 2, t)).toBe(
+      [dictionaries.tr.archivePersonKeeps, `Bu kişinin 2 ${dictionaries.tr.archivePersonPausesPlansAfter}`].join('\n\n'),
+    );
+    expect(archiveMessage('person', 0, t)).toBe(
+      [dictionaries.tr.archivePersonKeeps, dictionaries.tr.archivePersonNoPlans].join('\n\n'),
+    );
+  });
+
+  it('says the same for a medicine, and that it can be restored', () => {
+    expect(archiveMessage('medication', 3, t)).toBe(
+      [
+        dictionaries.tr.archiveKeeps,
+        `Bu ilaç için duran 3 ${dictionaries.tr.archiveStopsPlansAfter}`,
+        dictionaries.tr.archiveReversible,
+      ].join('\n\n'),
+    );
+    expect(archiveMessage('medication', 0, t)).toBe(
+      [dictionaries.tr.archiveKeeps, dictionaries.tr.archiveNoPlans, dictionaries.tr.archiveReversible].join('\n\n'),
+    );
   });
 });

@@ -93,10 +93,16 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    plan's dose and schedule as a version appended by command), then archive and
    restore, and plan deletion. **2026-12-23 (Sprint 8):** person and medicine editing
    and archive and restore are on the phone (schema v9; see
-   `docs/mobile-resume-plan.md`). The server became `v1.1.0` the same day. **Next exact
-   slice:** editing a plan's dose and schedule on the phone as a version appended by
-   command, then plan deletion. A device check of this slice takes about 15 minutes:
-   rename, edit, archive and restore once each, offline and back.
+   `docs/mobile-resume-plan.md`). The server became `v1.1.0` the same day. **Part 10
+   (2026-12-23):** a plan's dose and schedule edited on the phone as a version appended
+   by command, and a plan made by mistake deleted (schema v10; server: an unchanged plan
+   save and a repeated delete are no-ops, and an edit is held to the household's own
+   person and medicine). Evidence: `pnpm typecheck:mobile`, `pnpm test:mobile`,
+   `pnpm check:mobile-migration`, `pnpm lint` and the Release build pass locally;
+   PostgreSQL tests run in CI. The server change must deploy before a phone build that
+   carries it. **Next exact slice:** a device check of parts 9 and 10, about 20 minutes:
+   rename, edit, archive and restore once each; edit a plan and delete one, offline and
+   back. Still web-only: correcting a count or a dose's stock source.
 2. **On the owner's computer**, a second session takes over the device work (hand-off
    prompt and Devir Notu on the Notion project page, 2026-10-11). It does, in order: push the `v1.0.1`
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install

@@ -88,6 +88,7 @@ const ADDED_IN = {
       "do_not_take_with_tags TEXT NOT NULL DEFAULT '[]'",
     ],
   },
+  10: { plans: ['minimum_interval_minutes INTEGER', 'instructions TEXT', 'details_cached INTEGER NOT NULL DEFAULT 0'] },
 };
 
 /** Whole tables a step migration created, by the version it upgrades TO. Frozen too. */
@@ -355,6 +356,13 @@ try {
       medication?.form === null && medication?.active_ingredients === '[]' && medication?.tags === '[]'
       && medication?.do_not_take_with_tags === '[]' && medication?.caution_warning === null,
       `form was ${medication?.form}`);
+
+    // A plan cached before its minimum gap and instructions were has neither, and both
+    // may truly be null, so the flag says they are not on the phone yet. That is what
+    // stops the plan edit sheet sending a blank minimum gap over a real one.
+    check('leaves the plan unsynced for editing, its hidden details empty',
+      row?.details_cached === 0 && row?.minimum_interval_minutes === null && row?.instructions === null,
+      `details_cached was ${row?.details_cached}`);
 
     // --------------------------------------------------------------- idempotent ----
     await migrateDatabase(adapt(db));

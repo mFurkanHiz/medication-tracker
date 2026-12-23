@@ -407,6 +407,16 @@ export const tr = {
   // Webde karşılığı yok: telefon, ayrıntıları gelmemiş bir ilacı boş alanlarla göndermez.
   medicationDetailsNotSynced: 'Bu ilacın ayrıntıları henüz telefona gelmedi. Düzenlemeden önce eşitleyin.',
 
+  // Mobile, part 10: a plan's edit and its delete, in the web's words.
+  editPlan: 'Planı düzenle',
+  deletePlan: 'Planı sil',
+  deletePlanConfirm:
+    'Yalnızca yanlışlıkla oluşturulduysa silin. Kayıtlı dozlar geçmişte kalır. Kullanımı bittiyse "Planı sonlandır" kullanın.',
+  planVersionNote: 'Düzenleme yeni bir sürüm oluşturur; geçmiş kayıtlar değişmez.',
+  effectiveFromEditHint: 'Değişiklik bu günden itibaren geçerli olur; önceki günler olduğu gibi kalır.',
+  // Webde karşılığı yok: telefon, ayrıntıları gelmemiş bir planı boş alanlarla göndermez.
+  planDetailsNotSynced: 'Bu planın ayrıntıları henüz telefona gelmedi. Düzenlemeden önce eşitleyin.',
+
   // Generic
   loading: 'Yükleniyor…',
   retry: 'Tekrar dene',
@@ -430,6 +440,7 @@ export const tr = {
   errorPackageNotFound: 'Kutu bulunamadı.',
   errorPackageNotAvailable: 'Kutu artık kullanımda değil.',
   errorNotFound: 'Kayıt sunucuda bulunamadı; web üzerinde silinmiş olabilir.',
+  errorBeforeCurrentVersion: 'Bu tarih planın mevcut başlangıcından önce.',
 
   safetyNotice:
     'Bu uygulama ilaç düzenlemesi ve takibi içindir. Teşhis koymaz, doz önermez.',
@@ -815,6 +826,15 @@ export const en: Record<MessageKey, string> = {
   // No web twin: the phone never sends a medicine back whose details it has not received.
   medicationDetailsNotSynced: "This medication's details have not reached the phone yet. Sync before editing.",
 
+  editPlan: 'Edit plan',
+  deletePlan: 'Delete plan',
+  deletePlanConfirm:
+    'Delete only if this plan was created by mistake. Recorded doses stay in history. If the course is over, use "End plan".',
+  planVersionNote: 'Editing creates a new version; past records are unchanged.',
+  effectiveFromEditHint: 'The change applies from this day on; earlier days stay as they were.',
+  // No web twin: the phone never sends a plan back whose details it has not received.
+  planDetailsNotSynced: "This plan's details have not reached the phone yet. Sync before editing.",
+
   loading: 'Loading…',
   retry: 'Try again',
   cancel: 'Cancel',
@@ -836,6 +856,7 @@ export const en: Record<MessageKey, string> = {
   errorPackageNotFound: 'Package not found.',
   errorPackageNotAvailable: 'The box is no longer in use.',
   errorNotFound: 'Not found on the server; it may have been deleted on the web.',
+  errorBeforeCurrentVersion: "This date is before the plan's current start.",
 
   safetyNotice:
     'This application organises and tracks medication. It does not diagnose or recommend a dose.',
@@ -891,6 +912,7 @@ export function errorKey(code: string): MessageKey {
     package_not_specified: 'errorPackageNotFound',
     package_not_available: 'errorPackageNotAvailable',
     not_found: 'errorNotFound',
+    before_current_version: 'errorBeforeCurrentVersion',
   };
 
   return map[code] ?? 'errorGeneric';

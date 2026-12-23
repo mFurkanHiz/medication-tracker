@@ -199,6 +199,17 @@ export type CreatePlanRequest = {
   idempotencyKey: string;
 };
 
+/**
+ * A plan edit: the server's PUT replaces the whole version, so the minimum gap and the
+ * instructions the phone does not show go back exactly as cached — an omitted one would
+ * be dropped from the new version. No id and no key: an edit that changes nothing is a
+ * no-op on the server, which is what makes a resend safe.
+ */
+export type UpdatePlanRequest = Omit<CreatePlanRequest, 'id' | 'idempotencyKey'> & {
+  minimumIntervalMinutes: number | null;
+  instructions: string | null;
+};
+
 /** What a create answers: the id (the phone's own) and whether this was the second send. */
 export type CreatedResponse = { id: string; replayed: boolean };
 
@@ -282,6 +293,13 @@ export type WorkspaceResponse = {
     timeZoneId: string;
     dayPeriod: string | null;
     mealRelation: string | null;
+    /**
+     * The latest version's details the phone does not show, read since schema v10 so the
+     * edit sheet can send them back whole. Optional: an older server omits them, and the
+     * row is then not editable until one sends them.
+     */
+    minimumIntervalMinutes?: number | null;
+    instructions?: string | null;
     /** Set aside by the household. The server still lists it, so it can be resumed. */
     isPaused: boolean;
     /** The latest version's number. */
@@ -679,6 +697,17 @@ export const api = {
       method: 'POST',
       body,
     }),
+
+  /** Appends a version to the plan; a body that changes nothing appends none. */
+  updatePlan: (config: ApiConfig, household: string, planId: string, body: UpdatePlanRequest) =>
+    request<{ versionId: string; versionNumber: number }>(config, `/households/${household}/plans/${planId}`, {
+      method: 'PUT',
+      body,
+    }),
+
+  /** For a plan made by mistake: the plan leaves every list, its recorded doses stay. */
+  deletePlan: (config: ApiConfig, household: string, planId: string) =>
+    request<void>(config, `/households/${household}/plans/${planId}`, { method: 'DELETE' }),
 
   countStock: (config: ApiConfig, household: string, body: CountRequest) =>
     request<{ batchId: string; replayed: boolean }>(config, `/households/${household}/inventory/count-sessions`, {

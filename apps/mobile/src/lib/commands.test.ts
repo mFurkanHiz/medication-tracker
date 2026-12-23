@@ -8,6 +8,7 @@ import {
   buildMedicationUpdate,
   buildPerson,
   buildPlan,
+  buildPlanUpdate,
   carriesKeyInBody,
   defaultUnitFor,
   describeCommand,
@@ -15,10 +16,18 @@ import {
   interleave,
   isValidDay,
   isValidTime,
+  laterOf,
+  pendingVersionId,
+  planDetailsAsVersion,
+  planEditChangesNothing,
+  planEditSeed,
+  planUpdateIsNoOp,
   quantityInputText,
   type MedicationDetails,
   type MedicationForm,
+  type PlanDetails,
   type PlanForm,
+  type PlanVersionFields,
 } from './commands';
 import { dictionaries, type MessageKey } from './i18n';
 import { formatQuantity, parseQuantity } from './quantity';
@@ -612,5 +621,280 @@ describe('archiveMessage', () => {
     expect(archiveMessage('medication', 0, t)).toBe(
       [dictionaries.tr.archiveKeeps, dictionaries.tr.archiveNoPlans, dictionaries.tr.archiveReversible].join('\n\n'),
     );
+  });
+});
+
+describe('the plan edit and delete', () => {
+  // A synthetic plan as the phone caches it: half a tablet at 08:00, every other day,
+  // with a minimum gap and an instruction the edit sheet does not show.
+  const cached: PlanDetails = {
+    id: 'plan-1',
+    personId: 'person-1',
+    medicationId: 'medication-1',
+    dose: { numerator: 1, denominator: 2 },
+    kind: 'Scheduled',
+    pattern: 'EveryNDays',
+    weekdayMask: null,
+    intervalDays: 2,
+    dayOfMonth: null,
+    intervalMonths: null,
+    effectiveFrom: '2026-10-01',
+    effectiveTo: '2027-03-31',
+    localTime: '08:00:00',
+    timeZoneId: 'Europe/Istanbul',
+    dayPeriod: null,
+    mealRelation: 'AfterFood',
+    minimumIntervalMinutes: 360,
+    instructions: 'Synthetic instruction',
+    detailsCached: true,
+  };
+  const today = '2026-12-23';
+
+  it('are named in the web\'s words', () => {
+    expect(describeCommand('plan.delete', {}, t)).toBe('Planı sil');
+    const body = { kind: 'Scheduled', pattern: 'Daily', localTime: '09:00:00', effectiveFrom: today };
+    expect(describeCommand('plan.update', body, t).startsWith('Planı düzenle · ')).toBe(true);
+    expect(describeCommand('plan.update', body, t)).toContain('09:00');
+  });
+
+  it('carry no key in the body, and a missing plan is shown rather than swallowed', () => {
+    expect(carriesKeyInBody('plan.update')).toBe(false);
+    expect(carriesKeyInBody('plan.delete')).toBe(false);
+    expect(alreadyDone('plan.delete', 'not_found')).toBe(false);
+    expect(alreadyDone('plan.update', 'not_found')).toBe(false);
+  });
+
+  it('gives each version appended on the phone its own pending id', () => {
+    expect(pendingVersionId('plan-1', 2)).toBe('pending:plan-1:2');
+    expect(pendingVersionId('plan-1', 3)).not.toBe(pendingVersionId('plan-1', 2));
+    expect(pendingVersionId('plan-1', 2)).not.toBe('pending:plan-1');
+  });
+
+  it('starts an edit today unless the version starts later', () => {
+    expect(laterOf(today, '2026-10-01')).toBe(today);
+    expect(laterOf(today, '2027-01-15')).toBe('2027-01-15');
+    expect(laterOf(today, null)).toBe(today);
+  });
+
+  describe('planEditSeed', () => {
+    it('seeds the dose as exact text that reads back as the same amount', () => {
+      expect(planEditSeed(cached, today).dose).toBe('1/2');
+      expect(parseQuantity(planEditSeed(cached, today).dose)).toEqual({ numerator: 1, denominator: 2 });
+
+      const threeHalves = planEditSeed({ ...cached, dose: { numerator: 3, denominator: 2 } }, today);
+      expect(threeHalves.dose).toBe('1 1/2');
+      expect(parseQuantity(threeHalves.dose)).toEqual({ numerator: 3, denominator: 2 });
+    });
+
+    it('maps the schedule, the time and the dates', () => {
+      expect(planEditSeed(cached, today)).toEqual({
+        personId: 'person-1',
+        medicationId: 'medication-1',
+        dose: '1/2',
+        schedule: 'EveryNDays',
+        weekdayMask: 0,
+        intervalDays: '2',
+        dayOfMonth: '1',
+        intervalMonths: '1',
+        localTime: '08:00',
+        dayPeriod: '',
+        mealRelation: 'AfterFood',
+        effectiveFrom: today,
+        effectiveTo: '2027-03-31',
+      });
+    });
+
+    it('maps an as-needed plan and a part of the day', () => {
+      const asNeeded = planEditSeed(
+        { ...cached, kind: 'AsNeeded', pattern: 'Daily', intervalDays: null, localTime: null, dayPeriod: 'Evening', effectiveTo: null },
+        today,
+      );
+      expect(asNeeded.schedule).toBe('AsNeeded');
+      expect(asNeeded.dayPeriod).toBe('Evening');
+      expect(asNeeded.localTime).toBe('08:00');
+      expect(asNeeded.effectiveTo).toBe('');
+    });
+  });
+
+  describe('buildPlanUpdate', () => {
+    const fromCache = planDetailsAsVersion;
+
+    it('sends an untouched seed back as the cached version, from today', () => {
+      const outcome = buildPlanUpdate(cached, planEditSeed(cached, today), cached.timeZoneId);
+      expect(outcome).toEqual({
+        ok: true,
+        body: {
+          personId: 'person-1',
+          medicationDefinitionId: 'medication-1',
+          doseNumerator: 1,
+          doseDenominator: 2,
+          timeZoneId: 'Europe/Istanbul',
+          kind: 'Scheduled',
+          pattern: 'EveryNDays',
+          weekdayMask: null,
+          intervalDays: 2,
+          dayOfMonth: null,
+          intervalMonths: null,
+          effectiveFrom: today,
+          effectiveTo: '2027-03-31',
+          localTime: '08:00:00',
+          dayPeriod: null,
+          mealRelation: 'AfterFood',
+          minimumIntervalMinutes: 360,
+          instructions: 'Synthetic instruction',
+        },
+      });
+
+      // Apart from the start, it is the cached version: the server's no-op rule would
+      // see no change once the start is the same.
+      if (outcome.ok) {
+        expect(planUpdateIsNoOp(fromCache(cached), outcome.body)).toBe(false);
+        expect(planUpdateIsNoOp({ ...fromCache(cached), effectiveFrom: today }, outcome.body)).toBe(true);
+      }
+    });
+
+    it('queues nothing for an untouched seed of a plan that started in the past', () => {
+      // The seed starts today, after the cached 2026-10-01: the body differs in the start
+      // alone, which the server would count as a new version from today.
+      const outcome = buildPlanUpdate(cached, planEditSeed(cached, today), cached.timeZoneId);
+      expect(outcome.ok && outcome.body.effectiveFrom).toBe(today);
+      expect(outcome.ok && planEditChangesNothing(cached, outcome.body)).toBe(true);
+
+      // A start moved later, nothing else changed, is still nothing.
+      const later = buildPlanUpdate(cached, { ...planEditSeed(cached, today), effectiveFrom: '2027-01-10' }, cached.timeZoneId);
+      expect(later.ok && planEditChangesNothing(cached, later.body)).toBe(true);
+
+      // An untouched seed of a plan that starts later is its own version exactly.
+      const future = { ...cached, effectiveFrom: '2027-01-15' };
+      const untouchedFuture = buildPlanUpdate(future, planEditSeed(future, today), future.timeZoneId);
+      expect(untouchedFuture.ok && untouchedFuture.body.effectiveFrom).toBe('2027-01-15');
+      expect(untouchedFuture.ok && planEditChangesNothing(future, untouchedFuture.body)).toBe(true);
+    });
+
+    it('queues an edit that changes anything shown, or the zone it is sent in', () => {
+      const seed = planEditSeed(cached, today);
+      const changed = (form: typeof seed, zone = cached.timeZoneId) => {
+        const outcome = buildPlanUpdate(cached, form, zone);
+        return outcome.ok && !planEditChangesNothing(cached, outcome.body);
+      };
+      expect(changed({ ...seed, dose: '1' })).toBe(true);
+      expect(changed({ ...seed, localTime: '09:00' })).toBe(true);
+      expect(changed({ ...seed, mealRelation: '' })).toBe(true);
+      expect(changed({ ...seed, effectiveTo: '' })).toBe(true);
+      expect(changed({ ...seed, intervalDays: '3' })).toBe(true);
+      expect(changed({ ...seed, schedule: 'AsNeeded' })).toBe(true);
+      expect(changed(seed, 'UTC')).toBe(true);
+    });
+
+    it('carries the hidden minimum gap and instructions verbatim, null included', () => {
+      const bare = { ...cached, minimumIntervalMinutes: null, instructions: null };
+      const outcome = buildPlanUpdate(bare, { ...planEditSeed(bare, today), dose: '1' }, bare.timeZoneId);
+      expect(outcome.ok && outcome.body.minimumIntervalMinutes).toBe(null);
+      expect(outcome.ok && outcome.body.instructions).toBe(null);
+      expect(outcome.ok && outcome.body.doseNumerator).toBe(1);
+    });
+
+    it('keeps the cached person and medicine whatever the form says', () => {
+      const outcome = buildPlanUpdate(
+        cached,
+        { ...planEditSeed(cached, today), personId: 'someone-else', medicationId: 'another-medicine' },
+        cached.timeZoneId,
+      );
+      expect(outcome.ok && outcome.body.personId).toBe('person-1');
+      expect(outcome.ok && outcome.body.medicationDefinitionId).toBe('medication-1');
+    });
+
+    it('sends nothing for a plan whose details have not reached the phone', () => {
+      const unsynced = { ...cached, detailsCached: false };
+      expect(buildPlanUpdate(unsynced, planEditSeed(unsynced, today), 'UTC')).toEqual({
+        ok: false,
+        error: 'planDetailsNotSynced',
+      });
+    });
+
+    it('refuses an empty start, which would rewrite every past day', () => {
+      expect(buildPlanUpdate(cached, { ...planEditSeed(cached, today), effectiveFrom: '  ' }, 'UTC')).toEqual({
+        ok: false,
+        error: 'invalidDate',
+      });
+    });
+
+    it('refuses a start before the current version\'s, as the server does', () => {
+      expect(buildPlanUpdate(cached, { ...planEditSeed(cached, today), effectiveFrom: '2026-09-30' }, 'UTC')).toEqual({
+        ok: false,
+        error: 'errorBeforeCurrentVersion',
+      });
+      // The same day as the current start is not before it.
+      expect(buildPlanUpdate(cached, { ...planEditSeed(cached, today), effectiveFrom: '2026-10-01' }, 'UTC').ok).toBe(true);
+    });
+
+    it('refuses everything the add sheet refuses', () => {
+      const seed = planEditSeed(cached, today);
+      expect(buildPlanUpdate(cached, { ...seed, dose: '0' }, 'UTC')).toEqual({ ok: false, error: 'invalidAmount' });
+      expect(buildPlanUpdate(cached, { ...seed, effectiveFrom: '2026-02-30' }, 'UTC')).toEqual({ ok: false, error: 'invalidDate' });
+      expect(buildPlanUpdate(cached, { ...seed, effectiveTo: '2026-12-01' }, 'UTC')).toEqual({ ok: false, error: 'endBeforeStart' });
+      expect(buildPlanUpdate(cached, { ...seed, localTime: '25:00' }, 'UTC')).toEqual({ ok: false, error: 'timeInvalid' });
+      expect(buildPlanUpdate(cached, { ...seed, intervalDays: '0' }, 'UTC')).toEqual({ ok: false, error: 'intervalDaysInvalid' });
+      expect(buildPlanUpdate(cached, { ...seed, schedule: 'SelectedWeekdays', weekdayMask: 0 }, 'UTC')).toEqual({
+        ok: false,
+        error: 'weekdaysRequired',
+      });
+    });
+  });
+
+  describe('planUpdateIsNoOp', () => {
+    const current: PlanVersionFields = {
+      doseNumerator: 1,
+      doseDenominator: 2,
+      kind: 'Scheduled',
+      pattern: 'Daily',
+      weekdayMask: null,
+      intervalDays: null,
+      dayOfMonth: null,
+      intervalMonths: null,
+      effectiveFrom: today,
+      effectiveTo: null,
+      localTime: '08:00:00',
+      timeZoneId: 'Europe/Istanbul',
+      dayPeriod: null,
+      mealRelation: null,
+      minimumIntervalMinutes: 360,
+      instructions: 'Synthetic instruction',
+    };
+    const body = {
+      personId: 'person-1',
+      medicationDefinitionId: 'medication-1',
+      doseNumerator: 1,
+      doseDenominator: 2,
+      timeZoneId: 'Europe/Istanbul',
+      kind: 'Scheduled' as const,
+      pattern: 'Daily' as const,
+      weekdayMask: null,
+      intervalDays: null,
+      dayOfMonth: null,
+      intervalMonths: null,
+      effectiveFrom: today,
+      effectiveTo: null,
+      localTime: '08:00:00',
+      dayPeriod: null,
+      mealRelation: null,
+      minimumIntervalMinutes: 360,
+      instructions: '  Synthetic instruction  ',
+    };
+
+    it('sees the version the edit already appended as no change, instructions trimmed as the server stores them', () => {
+      expect(planUpdateIsNoOp(current, body)).toBe(true);
+      expect(planUpdateIsNoOp(current, { ...body, doseNumerator: 2, doseDenominator: 4 })).toBe(true);
+    });
+
+    it('sees any real change', () => {
+      expect(planUpdateIsNoOp(current, { ...body, doseNumerator: 1, doseDenominator: 1 })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, localTime: '09:00:00' })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, timeZoneId: 'UTC' })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, minimumIntervalMinutes: null })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, instructions: null })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, effectiveTo: '2027-01-31' })).toBe(false);
+      expect(planUpdateIsNoOp(current, { ...body, mealRelation: 'WithFood' })).toBe(false);
+    });
   });
 });

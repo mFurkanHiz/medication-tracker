@@ -197,8 +197,9 @@ async function writePlans(db: SQLiteDatabase, workspace: WorkspaceResponse): Pro
       `INSERT INTO plans (
          id, version_id, version_number, person_id, medication_id, dose_numerator, dose_denominator,
          kind, pattern, weekday_mask, interval_days, day_of_month, interval_months,
-         effective_from, effective_to, local_time, time_zone_id, day_period, meal_relation, is_paused
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         effective_from, effective_to, local_time, time_zone_id, day_period, meal_relation, is_paused,
+         minimum_interval_minutes, instructions, details_cached
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       plan.id,
       plan.versionId,
       plan.versionNumber ?? 1,
@@ -219,6 +220,11 @@ async function writePlans(db: SQLiteDatabase, workspace: WorkspaceResponse): Pro
       plan.dayPeriod,
       plan.mealRelation ?? null,
       plan.isPaused ? 1 : 0,
+      plan.minimumIntervalMinutes ?? null,
+      plan.instructions ?? null,
+      // Both may truly be null, so whether the server sent them at all is what says the
+      // edit sheet may send them back. An older server omits them.
+      'minimumIntervalMinutes' in plan && 'instructions' in plan ? 1 : 0,
     );
 
     // The history behind the latest version, for the governing-version rule. An older
@@ -919,6 +925,8 @@ export async function readMedicationDetails(db: SQLiteDatabase, id: string): Pro
 export type PlanRow = PlanShape & {
   id: string;
   versionId: string;
+  /** The latest version's number, for the next version a phone edit appends. */
+  versionNumber: number;
   personId: string;
   medicationId: string;
   personName: string;
@@ -930,6 +938,11 @@ export type PlanRow = PlanShape & {
   /** Archived on the server or queued so here: resuming waits until it is restored, as on the web. */
   personArchived: boolean;
   medicationArchived: boolean;
+  /** Details the edit sheet does not show and sends back exactly as cached. */
+  minimumIntervalMinutes: number | null;
+  instructions: string | null;
+  /** False on a row cached before schema v10 and not refreshed since: not editable yet. */
+  detailsCached: boolean;
 };
 
 /** Every cached plan with the names the screen shows, people in alphabetical order. */
@@ -937,6 +950,7 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
   const rows = await db.getAllAsync<{
     id: string;
     versionId: string;
+    versionNumber: number;
     personId: string;
     medicationId: string;
     personName: string | null;
@@ -959,8 +973,11 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
     isPaused: number;
     personArchived: number;
     medicationArchived: number;
+    minimumIntervalMinutes: number | null;
+    instructions: string | null;
+    detailsCached: number;
   }>(
-    `SELECT pl.id, pl.version_id AS versionId,
+    `SELECT pl.id, pl.version_id AS versionId, pl.version_number AS versionNumber,
             pl.person_id AS personId, pl.medication_id AS medicationId,
             p.name AS personName, m.name AS medicationName, m.unit AS unit,
             pl.dose_numerator AS doseNumerator, pl.dose_denominator AS doseDenominator,
@@ -971,6 +988,8 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
             pl.local_time AS localTime, pl.time_zone_id AS timeZoneId,
             pl.day_period AS dayPeriod, pl.meal_relation AS mealRelation,
             pl.is_paused AS isPaused,
+            pl.minimum_interval_minutes AS minimumIntervalMinutes, pl.instructions,
+            pl.details_cached AS detailsCached,
             coalesce(p.is_archived, 0) AS personArchived,
             coalesce(m.is_archived, 0) AS medicationArchived
        FROM plans pl
@@ -982,6 +1001,7 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
   return rows.map((row) => ({
     id: row.id,
     versionId: row.versionId,
+    versionNumber: row.versionNumber,
     personId: row.personId,
     medicationId: row.medicationId,
     personName: row.personName ?? '—',
@@ -1003,6 +1023,9 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
     isPaused: row.isPaused === 1,
     personArchived: row.personArchived === 1,
     medicationArchived: row.medicationArchived === 1,
+    minimumIntervalMinutes: row.minimumIntervalMinutes,
+    instructions: row.instructions,
+    detailsCached: row.detailsCached === 1,
   }));
 }
 

@@ -133,6 +133,22 @@ public static class TreatmentEndpoints
                 return Results.NotFound();
             }
 
+            // The person and medicine must be this household's, as on a create. Unlike a
+            // create, an archived one is allowed: a plan whose medicine was archived must
+            // still be editable, and its own medicine is no new pointer at anything.
+            if (!await db.People.AsNoTracking().AnyAsync(
+                    person => person.Id == request.PersonId && person.HouseholdId == householdId, ct))
+            {
+                return ApiResults.Invalid("personId", "unknown_person");
+            }
+
+            if (!await db.MedicationDefinitions.AsNoTracking().AnyAsync(
+                    definition => definition.Id == request.MedicationDefinitionId
+                                  && definition.HouseholdId == householdId, ct))
+            {
+                return ApiResults.Invalid("medicationDefinitionId", "unknown_medication");
+            }
+
             var latest = await db.TreatmentPlanVersions.AsNoTracking()
                 .Where(version => version.TreatmentPlanId == planId)
                 .OrderByDescending(version => version.VersionNumber)
@@ -145,6 +161,21 @@ public static class TreatmentEndpoints
                 && from < previousFrom)
             {
                 return ApiResults.Invalid("effectiveFrom", "before_current_version");
+            }
+
+            // A save identical to the latest version, its start included — the phone resending
+            // an edit whose answer was lost — is not a new decision: no version, no event. An
+            // untouched form is not always one: its start defaults to today, so for a version
+            // that started earlier it differs and appends. The phone therefore queues no edit
+            // that changes nothing but the start.
+            var instructions = string.IsNullOrWhiteSpace(request.Instructions) ? null : request.Instructions.Trim();
+            if (plan.PersonId == request.PersonId && plan.MedicationDefinitionId == request.MedicationDefinitionId
+                && latest.Dose == parsed.Dose && latest.Recurrence == parsed.Recurrence
+                && latest.LocalTime == request.LocalTime && latest.TimeZoneId == request.TimeZoneId
+                && latest.DayPeriod == parsed.DayPeriod && latest.MealRelation == parsed.MealRelation
+                && latest.MinimumIntervalMinutes == request.MinimumIntervalMinutes && latest.Instructions == instructions)
+            {
+                return Results.Ok(new { versionId = latest.Id, versionNumber = latest.VersionNumber });
             }
 
             var accountId = HouseholdAccess.RequireAccountId(context);
@@ -438,6 +469,9 @@ public static class TreatmentEndpoints
         });
 
         // Deleting remains for a plan created by mistake. It is not how a plan ends.
+        // Deleting a deleted plan is a replay — the phone resending a delete whose answer
+        // was lost — and a no-op: no second event, and the deletion date stays. A plan the
+        // household never had is still a 404, never a 204 that would hide the loss.
         api.MapDelete("/{planId:guid}", async (
             Guid householdId,
             Guid planId,
@@ -451,13 +485,16 @@ public static class TreatmentEndpoints
             }
 
             var plan = await db.TreatmentPlans.SingleOrDefaultAsync(
-                candidate => candidate.Id == planId
-                             && candidate.HouseholdId == householdId
-                             && candidate.DeletedAt == null, ct);
+                candidate => candidate.Id == planId && candidate.HouseholdId == householdId, ct);
 
             if (plan is null)
             {
                 return Results.NotFound();
+            }
+
+            if (!plan.IsActive)
+            {
+                return Results.NoContent();
             }
 
             var now = DateTimeOffset.UtcNow;

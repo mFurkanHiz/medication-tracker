@@ -14,7 +14,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  */
 
 /** Bumped only for a change that needs a migration; see {@link migrateDatabase}. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /**
  * The database file name.
@@ -73,6 +73,9 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
     }
     if (version < 9) {
       await db.execAsync(MIGRATE_8_TO_9);
+    }
+    if (version < 10) {
+      await db.execAsync(MIGRATE_9_TO_10);
     }
   }
 
@@ -181,7 +184,14 @@ CREATE TABLE plans (
   meal_relation TEXT,
   -- A plan the household deliberately set aside. Without this the phone kept its
   -- reminders: the one defect on the mobile list that told somebody something untrue.
-  is_paused INTEGER NOT NULL DEFAULT 0
+  is_paused INTEGER NOT NULL DEFAULT 0,
+  -- The latest version's details the edit sheet does not show but must send back whole,
+  -- because the server's PUT replaces the version. Both may truly be null, so
+  -- details_cached says whether they came from the server (or a create made here): 0 on
+  -- a row cached before these columns and not refreshed since.
+  minimum_interval_minutes INTEGER,
+  instructions TEXT,
+  details_cached INTEGER NOT NULL DEFAULT 0
 );
 
 -- Every version of each plan, so the phone can apply the server's governing-version rule
@@ -509,6 +519,20 @@ ALTER TABLE medications ADD COLUMN caution_things_to_do TEXT;
 ALTER TABLE medications ADD COLUMN caution_things_to_avoid TEXT;
 ALTER TABLE medications ADD COLUMN caution_warning TEXT;
 ALTER TABLE medications ADD COLUMN do_not_take_with_tags TEXT NOT NULL DEFAULT '[]';
+`;
+
+/**
+ * v9 → v10: a plan's minimum gap and instructions, which the plan edit sheet sends back
+ * whole.
+ *
+ * Nullable or defaulted columns the next sync fills. Both values may legitimately be
+ * null, so a flag rather than a null says whether they are on the phone yet; until the
+ * sync it stays 0 and the edit sheet refuses to send a blank minimum gap over a real one.
+ */
+const MIGRATE_9_TO_10 = `
+ALTER TABLE plans ADD COLUMN minimum_interval_minutes INTEGER;
+ALTER TABLE plans ADD COLUMN instructions TEXT;
+ALTER TABLE plans ADD COLUMN details_cached INTEGER NOT NULL DEFAULT 0;
 `;
 
 /** Keys used in {@link snapshot_meta}. */

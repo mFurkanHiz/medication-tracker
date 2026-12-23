@@ -16,6 +16,7 @@ import {
   type SetPlanPausedRequest,
   type UpdateMedicationRequest,
   type UpdatePackageRequest,
+  type UpdatePlanRequest,
 } from '../lib/api';
 import { alreadyDone, carriesKeyInBody, interleave } from '../lib/commands';
 import type { Quantity } from '../lib/quantity';
@@ -174,7 +175,14 @@ export type CommandInput =
   | { kind: 'person.update'; targetId: string; medicationId: null; body: { name: string } }
   | { kind: 'person.archive' | 'person.restore'; targetId: string; medicationId: null; body: Record<string, never> }
   | { kind: 'medication.update'; targetId: string; medicationId: string; body: UpdateMedicationRequest }
-  | { kind: 'medication.archive' | 'medication.restore'; targetId: string; medicationId: string; body: Record<string, never> };
+  | { kind: 'medication.archive' | 'medication.restore'; targetId: string; medicationId: string; body: Record<string, never> }
+  /**
+   * A plan's edit and its delete: `targetId` is the plan's id. Not keyed in the body
+   * either: an edit that changes nothing appends no version, and deleting a deleted plan
+   * is a no-op on the server.
+   */
+  | { kind: 'plan.update'; targetId: string; medicationId: string; body: UpdatePlanRequest }
+  | { kind: 'plan.delete'; targetId: string; medicationId: string; body: Record<string, never> };
 
 /**
  * Queues a command and applies what it will do to the cached snapshot, in one
@@ -422,6 +430,12 @@ async function sendCommand(
         break;
       case 'medication.restore':
         await api.restoreMedication(config, householdId, row.targetId);
+        break;
+      case 'plan.update':
+        await api.updatePlan(config, householdId, row.targetId, body as UpdatePlanRequest);
+        break;
+      case 'plan.delete':
+        await api.deletePlan(config, householdId, row.targetId);
         break;
       default:
         // A kind this build does not know cannot be sent; shown rather than retried forever.

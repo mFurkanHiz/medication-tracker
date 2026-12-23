@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { listCommands, type CommandRow } from '../data/command-queue';
 import { dismissCommand, enqueueCommand } from '../data/outbox';
@@ -25,15 +25,18 @@ import { DateSheet } from '../ui/DateSheet';
 import { RefusedCommands } from '../ui/RefusedCommands';
 import { Badge, Button, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/theme';
 import { AddPlanSheet } from './AddPlanSheet';
+import { EditPlanSheet } from './EditPlanSheet';
 
 /**
  * Every plan the household has, grouped by person, with the schedule in words and
  * where it stands today — the web's plans screen, read from the cached snapshot.
  *
- * Adding, pausing, resuming, ending and restarting queue a command: the plan changes on
- * the phone at once, its reminders follow, and the server hears on the next sync. A plan
- * added here is provisional until then, and its card says so. Editing a plan's dose or
- * schedule still goes through the web, and the screen says so.
+ * Adding, editing, pausing, resuming, ending, restarting and deleting queue a command:
+ * the plan changes on the phone at once, its reminders follow, and the server hears on
+ * the next sync. A plan added or edited here is provisional until then, and its card says
+ * so. An edit appends a version from its start day, as on the web; deleting is for a plan
+ * made by mistake, offered on every card as on the web, and the doses already recorded
+ * stay in history.
  */
 export function PlansScreen({ session }: { session: Session }) {
   const { t, locale } = useTranslate();
@@ -43,6 +46,7 @@ export function PlansScreen({ session }: { session: Session }) {
   const [activePeople, setActivePeople] = useState<PersonRow[]>([]);
   const [medications, setMedications] = useState<MedicationStock[]>([]);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<PlanRow | null>(null);
   const [queued, setQueued] = useState<CommandRow[]>([]);
   const [refused, setRefused] = useState<CommandRow[]>([]);
   const [decision, setDecision] = useState<{ kind: 'end' | 'restart'; row: PlanRow } | null>(null);
@@ -109,6 +113,35 @@ export function PlansScreen({ session }: { session: Session }) {
     void refresh();
   }
 
+  /** An edit queued: the reminders follow the new version from its start, now. */
+  async function afterEdited() {
+    setEditing(null);
+    await reconcileReminders(db, await readReminderPlans(db), t, new Date());
+    await reload();
+    void refresh();
+  }
+
+  /** Asks first, in the web dialog's words: deleting is for a plan made by mistake. */
+  function confirmDelete(row: PlanRow) {
+    Alert.alert(`${t('deletePlan')} — ${row.medicationName}`, t('deletePlanConfirm'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('deletePlan'), style: 'destructive', onPress: () => void queueDelete(row) },
+    ]);
+  }
+
+  async function queueDelete(row: PlanRow) {
+    await enqueueCommand(
+      db,
+      { kind: 'plan.delete', targetId: row.id, medicationId: row.medicationId, body: {} },
+      new Date().toISOString(),
+    );
+
+    // The plan's reminders go with it.
+    await reconcileReminders(db, await readReminderPlans(db), t, new Date());
+    await reload();
+    void refresh();
+  }
+
   /** A plan added on the phone: its reminders are set now, like any other plan's. */
   async function afterAdded() {
     setAdding(false);
@@ -155,7 +188,6 @@ export function PlansScreen({ session }: { session: Session }) {
       refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void refresh()} />}
     >
       <SectionTitle>{t('plans')}</SectionTitle>
-      <Text style={styles.muted}>{t('otherEditsOnWeb')}</Text>
       {offline ? <Notice tone="warning" message={t('offline')} /> : null}
 
       <RefusedCommands rows={refused} onDismiss={(key) => void dismiss(key)} />
@@ -178,8 +210,10 @@ export function PlansScreen({ session }: { session: Session }) {
               status={status}
               locale={locale}
               pending={pendingFor(row.id)}
+              onEdit={() => setEditing(row)}
               onTogglePause={() => void togglePause(row)}
               onEnd={() => setDecision({ kind: 'end', row })}
+              onDelete={() => confirmDelete(row)}
             />
           ))}
         </View>
@@ -196,6 +230,7 @@ export function PlansScreen({ session }: { session: Session }) {
               locale={locale}
               pending={pendingFor(row.id)}
               onRestart={() => setDecision({ kind: 'restart', row })}
+              onDelete={() => confirmDelete(row)}
             />
           ))}
         </View>
@@ -211,6 +246,10 @@ export function PlansScreen({ session }: { session: Session }) {
         onClose={() => setDecision(null)}
         onConfirm={(day) => decide(decision.row, decision.kind, day)}
       />
+    ) : null}
+
+    {editing ? (
+      <EditPlanSheet row={editing} onClose={() => setEditing(null)} onQueued={() => void afterEdited()} />
     ) : null}
 
     {adding ? (
@@ -230,17 +269,21 @@ function PlanCard({
   status,
   locale,
   pending,
+  onEdit,
   onTogglePause,
   onEnd,
   onRestart,
+  onDelete,
 }: {
   row: PlanRow;
   status: PlanStatus;
   locale: string;
   pending: CommandRow[];
+  onEdit?: () => void;
   onTogglePause?: () => void;
   onEnd?: () => void;
   onRestart?: () => void;
+  onDelete?: () => void;
 }) {
   const { t } = useTranslate();
   const meal = enumKey(row.mealRelation);
@@ -285,6 +328,7 @@ function PlanCard({
 
       {status !== 'ended' ? (
         <View style={styles.badges}>
+          {onEdit ? <Button tone="secondary" label={t('editPlan')} onPress={onEdit} /> : null}
           {/* Archiving the medicine or the person pauses the plan and Today hides both, so
               resuming while either is archived would change nothing a person can see. The
               web's rule: say what has to happen first instead. */}
@@ -296,10 +340,15 @@ function PlanCard({
             <Button tone="secondary" label={t(row.isPaused ? 'resumePlan' : 'pausePlan')} onPress={onTogglePause} />
           ) : null}
           {onEnd ? <Button tone="danger" label={t('endPlan')} onPress={onEnd} /> : null}
+          {onDelete ? <Button tone="danger" label={t('deletePlan')} onPress={onDelete} /> : null}
         </View>
-      ) : onRestart ? (
-        <Button tone="secondary" label={t('restartPlan')} onPress={onRestart} />
-      ) : null}
+      ) : (
+        <View style={styles.badges}>
+          {onRestart ? <Button tone="secondary" label={t('restartPlan')} onPress={onRestart} /> : null}
+          {/* Delete stays on a past plan too, the web's rule: its recorded doses are kept. */}
+          {onDelete ? <Button tone="danger" label={t('deletePlan')} onPress={onDelete} /> : null}
+        </View>
+      )}
     </Card>
   );
 }

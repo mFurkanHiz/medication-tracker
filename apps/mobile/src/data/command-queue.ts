@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import type { CountLineInput } from '../lib/api';
-import { defaultUnitFor } from '../lib/commands';
+import type { CountLineInput, UpdatePlanRequest } from '../lib/api';
+import { defaultUnitFor, pendingVersionId, planUpdateIsNoOp, type PlanVersionFields } from '../lib/commands';
 import { ZERO, addQuantities, compareQuantities, subtractQuantity, type Quantity } from '../lib/quantity';
 
 /**
@@ -523,13 +523,16 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
       const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
       const count = (value: unknown) => (typeof value === 'number' ? value : null);
       // The version id is the server's to give; marked until it has, so nothing reads
-      // the provisional plan as a version a dose could be recorded against.
+      // the provisional plan as a version a dose could be recorded against. The phone's
+      // create sends no minimum gap and no instructions, so their null is the truth and
+      // the provisional plan can be edited before it has synced.
       await db.runAsync(
         `INSERT OR IGNORE INTO plans (
            id, version_id, person_id, medication_id, dose_numerator, dose_denominator,
            kind, pattern, weekday_mask, interval_days, day_of_month, interval_months,
-           effective_from, effective_to, local_time, time_zone_id, day_period, meal_relation, is_paused
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+           effective_from, effective_to, local_time, time_zone_id, day_period, meal_relation, is_paused,
+           details_cached
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
         command.targetId,
         `pending:${command.targetId}`,
         String(body.personId ?? ''),
@@ -549,6 +552,118 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
         text(body.dayPeriod),
         text(body.mealRelation),
       );
+      return;
+    }
+
+    case 'plan.update': {
+      // On the server an edit appends a version that governs from its start, and the
+      // version it replaces keeps every day before. The same here, as a restart does: the
+      // latest version goes to the history and the plan row becomes the new one, under a
+      // pending id of its own number until the server names it. The pause rides forward,
+      // and the person and medicine stay — the phone's edit never changes either.
+      const update = body as unknown as UpdatePlanRequest;
+      const current = await db.getFirstAsync<PlanVersionFields & { versionId: string; versionNumber: number; isPaused: number }>(
+        `SELECT version_id AS versionId, version_number AS versionNumber,
+                dose_numerator AS doseNumerator, dose_denominator AS doseDenominator, kind, pattern,
+                weekday_mask AS weekdayMask, interval_days AS intervalDays,
+                day_of_month AS dayOfMonth, interval_months AS intervalMonths,
+                effective_from AS effectiveFrom, effective_to AS effectiveTo,
+                local_time AS localTime, time_zone_id AS timeZoneId,
+                day_period AS dayPeriod, meal_relation AS mealRelation,
+                minimum_interval_minutes AS minimumIntervalMinutes, instructions,
+                is_paused AS isPaused
+           FROM plans WHERE id = ?`,
+        command.targetId,
+      );
+
+      // Gone (deleted, or a refused create), or already this version: the server's no-op,
+      // so applying the edit again after a refresh that lists its version stacks nothing.
+      if (!current || planUpdateIsNoOp(current, update)) {
+        return;
+      }
+
+      await db.runAsync(
+        `INSERT OR IGNORE INTO plan_versions (
+           version_id, plan_id, version_number, dose_numerator, dose_denominator, kind, pattern,
+           weekday_mask, interval_days, day_of_month, interval_months, effective_from, effective_to,
+           local_time, time_zone_id, is_paused
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        current.versionId,
+        command.targetId,
+        current.versionNumber,
+        current.doseNumerator,
+        current.doseDenominator,
+        current.kind,
+        current.pattern,
+        current.weekdayMask,
+        current.intervalDays,
+        current.dayOfMonth,
+        current.intervalMonths,
+        current.effectiveFrom,
+        current.effectiveTo,
+        current.localTime,
+        current.timeZoneId,
+        current.isPaused,
+      );
+
+      const instructions =
+        typeof update.instructions === 'string' && update.instructions.trim() !== '' ? update.instructions.trim() : null;
+      await db.runAsync(
+        `UPDATE plans SET version_id = ?, version_number = ?,
+                          dose_numerator = ?, dose_denominator = ?, kind = ?, pattern = ?,
+                          weekday_mask = ?, interval_days = ?, day_of_month = ?, interval_months = ?,
+                          effective_from = ?, effective_to = ?, local_time = ?, time_zone_id = ?,
+                          day_period = ?, meal_relation = ?, minimum_interval_minutes = ?, instructions = ?,
+                          details_cached = 1
+          WHERE id = ?`,
+        pendingVersionId(command.targetId, current.versionNumber + 1),
+        current.versionNumber + 1,
+        update.doseNumerator,
+        update.doseDenominator,
+        update.kind === 'AsNeeded' ? 'AsNeeded' : 'Scheduled',
+        update.pattern,
+        update.weekdayMask ?? null,
+        update.intervalDays ?? null,
+        update.dayOfMonth ?? null,
+        update.intervalMonths ?? null,
+        update.effectiveFrom ?? null,
+        update.effectiveTo ?? null,
+        update.localTime ?? null,
+        update.timeZoneId,
+        update.dayPeriod ?? null,
+        update.mealRelation ?? null,
+        update.minimumIntervalMinutes ?? null,
+        instructions,
+        command.targetId,
+      );
+
+      // The scheduled due rows from the new start belong to the version it supersedes; a
+      // dose recorded against one after the edit reaches the server would be refused as
+      // superseded. One already recorded, here or on the server, stays where it is. The
+      // next sync lists the new version's own. The as-needed row stays: it is Today's only
+      // way to offer the dose, and the server takes an as-needed dose against an older
+      // version, since only a scheduled slot can be superseded.
+      await db.runAsync(
+        `DELETE FROM due_doses
+          WHERE plan_id = ? AND local_date >= ? AND recorded_outcome IS NULL
+            AND scheduled_for IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM local_doses l
+                             WHERE l.plan_version_id = due_doses.plan_version_id
+                               AND l.scheduled_for IS due_doses.scheduled_for)`,
+        command.targetId,
+        update.effectiveFrom ?? '',
+      );
+      return;
+    }
+
+    case 'plan.delete': {
+      // A plan made by mistake leaves every list, its history with it, as the server's
+      // workspace drops it. Doses already recorded stay: they are local rows and queued
+      // sends, which go first, in order, and History keeps them. Applied again after each
+      // refresh until the server has the delete.
+      await db.runAsync('DELETE FROM plans WHERE id = ?', command.targetId);
+      await db.runAsync('DELETE FROM plan_versions WHERE plan_id = ?', command.targetId);
+      await db.runAsync('DELETE FROM due_doses WHERE plan_id = ?', command.targetId);
       return;
     }
 

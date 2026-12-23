@@ -6,3 +6,11 @@ packages:
 # Keep native Android CMake paths below the Windows path-length limit.
 virtualStoreDir: .p
 virtualStoreDirMaxLength: 20
+
+# Security floors for transitive packages whose dependents' ranges still allow a
+# vulnerable version (Dependabot, 2026-12-23).
+overrides:
+  vite: ^8.3.7
+  # @expo/fingerprint still asks for minimatch ^10, and every 10.x is affected. 11 keeps
+  # the same API; `npx fingerprint .` gives the same hash with either.
+  '@expo/fingerprint>minimatch': ^11.0.8

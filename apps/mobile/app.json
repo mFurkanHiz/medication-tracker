@@ -15,7 +15,9 @@
           "defaultChannel": "medication-reminders"
         }
       ],
-      "./plugins/with-alert-buttons-as-written.js"
+      "./plugins/with-alert-buttons-as-written.js",
+      "expo-sharing",
+      "expo-sqlite"
     ],
     "ios": {
       "supportsTablet": true

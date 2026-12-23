@@ -289,6 +289,21 @@ public static class ApiTestExtensions
         return body.TryGetProperty("code", out var code) ? code.GetString() ?? "" : "";
     }
 
+    /// <summary>
+    /// The first code a validation refusal gives for <paramref name="field"/>, or "" when
+    /// the field is not named, so a test pins which check refused rather than just a 400.
+    /// </summary>
+    public static async Task<string> ValidationCode(this HttpResponseMessage response, string field)
+    {
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return body.TryGetProperty("errors", out var errors)
+               && errors.TryGetProperty(field, out var codes)
+               && codes.ValueKind == JsonValueKind.Array
+               && codes.GetArrayLength() > 0
+            ? codes[0].GetString() ?? ""
+            : "";
+    }
+
     /// <summary>Renders an exact quantity response as its invariant string, e.g. "3/2".</summary>
     public static string Quantity(this JsonElement element) =>
         element.GetProperty("display").GetString() ?? "";

@@ -3,15 +3,21 @@ import {
   alreadyDone,
   archiveMessage,
   buildAddStock,
+  buildCorrection,
   buildCountLines,
   buildMedication,
   buildMedicationUpdate,
   buildPerson,
   buildPlan,
   buildPlanUpdate,
+  canCorrectSource,
   carriesKeyInBody,
+  clearedCountForm,
+  correctableAllocations,
+  LEDGER_REASON_MAX,
   defaultUnitFor,
   describeCommand,
+  describeDelta,
   describeTarget,
   interleave,
   isValidDay,
@@ -23,13 +29,16 @@ import {
   planEditSeed,
   planUpdateIsNoOp,
   quantityInputText,
+  revisionSeed,
+  type CountableRow,
   type MedicationDetails,
   type MedicationForm,
   type PlanDetails,
   type PlanForm,
   type PlanVersionFields,
 } from './commands';
-import { dictionaries, type MessageKey } from './i18n';
+import type { CountSession, CountSessionLine } from './api';
+import { dictionaries, errorKey, type MessageKey } from './i18n';
 import { formatQuantity, parseQuantity } from './quantity';
 
 const t = (key: MessageKey) => dictionaries.tr[key];
@@ -207,6 +216,36 @@ describe('buildCountLines', () => {
     expect(buildCountLines({ m1: '', m2: '  ' })).toEqual({ ok: false, error: 'countingNothingEntered' });
     expect(buildCountLines({})).toEqual({ ok: false, error: 'countingNothingEntered' });
   });
+
+  it('sends only the rows a correction changed from the recorded count', () => {
+    // Monday: A counted 30, B counted 10; doses of A recorded since. Correcting B alone
+    // must not send A's prefilled 30 back, which would undo those doses.
+    const seed = { mA: '30', mB: '10', 'mC:b1': '1/2' };
+
+    expect(buildCountLines({ mA: '30', mB: '12', 'mC:b1': '0,5' }, seed)).toEqual({
+      ok: true,
+      lines: [{ medicationDefinitionId: 'mB', observedNumerator: 12, observedDenominator: 1 }],
+    });
+    // A row the correction added is sent; a row cleared is left alone.
+    expect(buildCountLines({ mA: '', 'mA:b2': '4' }, { mA: '30' })).toEqual({
+      ok: true,
+      lines: [{ medicationDefinitionId: 'mA', observedNumerator: 4, observedDenominator: 1, packageId: 'b2' }],
+    });
+  });
+
+  it('says nothing changed when a correction is sent as it was prefilled', () => {
+    expect(buildCountLines({ mA: '30', mB: '10' }, { mA: '30', mB: '10' })).toEqual({
+      ok: false,
+      error: 'countingNothingChanged',
+    });
+    expect(dictionaries.en.countingNothingChanged).not.toBe(dictionaries.tr.countingNothingChanged);
+  });
+});
+
+describe('clearedCountForm', () => {
+  it('clears the note with the rest, so a correction\'s note never lands on an ordinary count', () => {
+    expect(clearedCountForm()).toEqual({ entries: {}, byPackage: {}, seed: {}, dropped: 0, note: '' });
+  });
 });
 
 describe('isValidDay', () => {
@@ -245,7 +284,7 @@ describe('the creates', () => {
   });
 
   it('carries the key in the body only for the kinds the server cannot tell apart alone', () => {
-    for (const kind of ['stock.add', 'inventory.count', 'person.create', 'medication.create', 'plan.create']) {
+    for (const kind of ['stock.add', 'inventory.count', 'inventory.revise', 'person.create', 'medication.create', 'plan.create']) {
       expect(carriesKeyInBody(kind)).toBe(true);
     }
     for (const kind of ['plan.pause', 'plan.end', 'package.pin', 'package.update', 'loan.return']) {
@@ -896,5 +935,205 @@ describe('the plan edit and delete', () => {
       expect(planUpdateIsNoOp(current, { ...body, effectiveTo: '2027-01-31' })).toBe(false);
       expect(planUpdateIsNoOp(current, { ...body, mealRelation: 'WithFood' })).toBe(false);
     });
+  });
+});
+
+describe('correcting a count', () => {
+  const q = (numerator: number, denominator = 1) => ({ numerator, denominator, display: `${numerator}/${denominator}` });
+  const line = (over: Partial<CountSessionLine>): CountSessionLine => ({
+    id: 'line',
+    medicationDefinitionId: 'm1',
+    packageId: null,
+    packageLabel: null,
+    before: q(0),
+    observed: q(0),
+    adjustment: q(0),
+    ...over,
+  });
+  const session = (lines: CountSessionLine[]): Pick<CountSession, 'lines'> => ({ lines });
+  const rows: CountableRow[] = [
+    { id: 'm1', packages: [{ id: 'b1', state: 'Opened' }, { id: 'b2', state: 'Sealed' }, { id: 'b3', state: 'Lost' }] },
+    { id: 'm2', packages: [] },
+  ];
+
+  it("names a queued correction in the web's word, with its rows", () => {
+    expect(describeCommand('inventory.revise', { lines: [{}, {}] }, t)).toBe('Düzeltme: 2 satır');
+    expect(describeCommand('inventory.revise', {}, t)).toBe('Düzeltme: 0 satır');
+    expect(describeCommand('inventory.revise', { lines: [{}, {}] }, (key) => dictionaries.en[key])).toBe('Correction: 2 rows');
+  });
+
+  it('shows a stale or missing count as a refusal, never swallowed as done', () => {
+    expect(alreadyDone('inventory.revise', 'stale_revision')).toBe(false);
+    expect(alreadyDone('inventory.revise', 'not_found')).toBe(false);
+    expect(errorKey('stale_revision')).toBe('errorStaleRevision');
+    expect(dictionaries.tr[errorKey('stale_revision')]).toBe('Daha yeni bir sayım var. Önce onu görüntüleyin.');
+  });
+
+  it('prefills a whole-medicine line as exact text', () => {
+    expect(revisionSeed(session([line({ observed: q(1, 2) }), line({ id: 'l2', medicationDefinitionId: 'm2', observed: q(3, 2) })]), rows)).toEqual({
+      entries: { m1: '1/2', m2: '1 1/2' },
+      byPackage: {},
+      dropped: 0,
+    });
+  });
+
+  it('counts box by box when the count did and the box is still in use', () => {
+    expect(revisionSeed(session([line({ packageId: 'b1', observed: q(7, 2) }), line({ id: 'l2', packageId: 'b2', observed: q(20) })]), rows)).toEqual({
+      entries: { 'm1:b1': '3 1/2', 'm1:b2': '20' },
+      byPackage: { m1: true },
+      dropped: 0,
+    });
+  });
+
+  it('leaves out a box that is retired or gone, and a medicine that is archived or gone', () => {
+    const seed = revisionSeed(
+      session([
+        line({ packageId: 'b3', observed: q(4) }),
+        line({ id: 'l2', packageId: 'b9', observed: q(4) }),
+        line({ id: 'l3', medicationDefinitionId: 'archived', observed: q(4) }),
+        line({ id: 'l4', medicationDefinitionId: 'archived', packageId: 'b1', observed: q(4) }),
+      ]),
+      rows,
+    );
+    expect(seed).toEqual({ entries: {}, byPackage: {}, dropped: 4 });
+  });
+
+  it('keeps box mode and drops the whole line the sheet would hide', () => {
+    expect(revisionSeed(session([line({ observed: q(30) }), line({ id: 'l2', packageId: 'b1', observed: q(10) })]), rows)).toEqual({
+      entries: { 'm1:b1': '10' },
+      byPackage: { m1: true },
+      dropped: 1,
+    });
+  });
+
+  it('sends the seeded rows back as the very same exact lines', () => {
+    const seed = revisionSeed(
+      session([line({ packageId: 'b1', observed: q(7, 3) }), line({ id: 'l2', medicationDefinitionId: 'm2', observed: q(1, 2) })]),
+      rows,
+    );
+    expect(buildCountLines(seed.entries)).toEqual({
+      ok: true,
+      lines: [
+        { medicationDefinitionId: 'm1', observedNumerator: 7, observedDenominator: 3, packageId: 'b1' },
+        { medicationDefinitionId: 'm2', observedNumerator: 1, observedDenominator: 2 },
+      ],
+    });
+  });
+
+  it('says a count matched, or by how much it differed, exactly', () => {
+    expect(describeDelta({ numerator: 0, denominator: 1 }, t)).toEqual({ tone: 'positive', text: 'Sayım tuttu' });
+    expect(describeDelta({ numerator: 3, denominator: 2 }, t)).toEqual({ tone: 'positive', text: 'Fark: +1½' });
+    expect(describeDelta({ numerator: -1, denominator: 3 }, t)).toEqual({ tone: 'warning', text: 'Fark: -⅓' });
+  });
+});
+
+describe("correcting a dose's stock source", () => {
+  const en = (key: MessageKey) => dictionaries.en[key];
+  const one = { numerator: 1, denominator: 1 };
+  const half = { numerator: 1, denominator: 2 };
+  const third = { numerator: 1, denominator: 3 };
+  const targets = {
+    boxes: [
+      { id: 'b2', remaining: { numerator: 20, denominator: 1 } },
+      { id: 'b3', remaining: third },
+    ],
+    loose: half,
+  };
+  const fromBox1 = { packageId: 'b1', quantity: one };
+
+  it("names a queued correction in the web's words, with where the dose moves to", () => {
+    expect(describeCommand('allocation.correct', { target: 'SpecificPackage', packageId: 'b2', packageLabel: 2 }, t)).toBe(
+      'Stok kaynağını düzelt · Kutu 2',
+    );
+    expect(describeCommand('allocation.correct', { target: 'LooseStock', packageId: null, packageLabel: null }, t)).toBe(
+      'Stok kaynağını düzelt · Kutusuz stok',
+    );
+    expect(describeCommand('allocation.correct', { target: 'SpecificPackage', packageId: 'b2' }, en)).toBe('Correct the stock source');
+    expect(describeCommand('allocation.correct', { target: 'LooseStock' }, en)).toBe('Correct the stock source · Loose stock');
+  });
+
+  it('carries no key in the body, and shows a correction made elsewhere rather than swallowing it', () => {
+    expect(carriesKeyInBody('allocation.correct')).toBe(false);
+    expect(alreadyDone('allocation.correct', 'allocation_not_active')).toBe(false);
+    expect(alreadyDone('allocation.correct', 'target_insufficient_stock')).toBe(false);
+  });
+
+  it("translates the server's refusals of a correction", () => {
+    expect(errorKey('target_insufficient_stock')).toBe('errorTargetInsufficientStock');
+    expect(errorKey('target_not_eligible')).toBe('errorTargetNotEligible');
+    expect(errorKey('same_source')).toBe('errorSameSource');
+    expect(errorKey('allocation_not_active')).toBe('errorAllocationNotActive');
+    expect(errorKey('administration_untracked')).toBe('errorAdministrationUntracked');
+    expect(errorKey('source_retired')).toBe('errorSourceRetired');
+    expect(alreadyDone('allocation.correct', 'source_retired')).toBe(false);
+    expect(dictionaries.tr.errorAllocationNotActive).toBe('Bu kayıt daha önce düzeltilmiş.');
+  });
+
+  it('builds the request for another box or the loose stock, the reason trimmed and blank as null', () => {
+    expect(buildCorrection(fromBox1, 'SpecificPackage', 'b2', '  used the other box ', targets)).toEqual({
+      ok: true,
+      body: { target: 'SpecificPackage', packageId: 'b2', reason: 'used the other box' },
+    });
+    expect(buildCorrection({ packageId: 'b1', quantity: half }, 'LooseStock', null, '   ', targets)).toEqual({
+      ok: true,
+      body: { target: 'LooseStock', packageId: null, reason: null },
+    });
+  });
+
+  it('caps the reason at what the ledger holds', () => {
+    const outcome = buildCorrection(fromBox1, 'SpecificPackage', 'b2', 'x'.repeat(LEDGER_REASON_MAX + 50), targets);
+    expect(outcome.ok && outcome.body.reason?.length).toBe(LEDGER_REASON_MAX);
+  });
+
+  it('refuses what the server would refuse, in words the person can act on', () => {
+    expect(buildCorrection(fromBox1, 'SpecificPackage', null, '', targets)).toEqual({ ok: false, error: 'errorPackageNotFound' });
+    expect(buildCorrection(fromBox1, 'SpecificPackage', 'b1', '', targets)).toEqual({ ok: false, error: 'errorSameSource' });
+    expect(buildCorrection({ packageId: null, quantity: half }, 'LooseStock', null, '', targets)).toEqual({
+      ok: false,
+      error: 'errorSameSource',
+    });
+    expect(buildCorrection(fromBox1, 'SpecificPackage', 'b9', '', targets)).toEqual({ ok: false, error: 'errorTargetNotEligible' });
+  });
+
+  it('compares the target exactly: a third of a tablet does not cover a half', () => {
+    expect(buildCorrection({ packageId: 'b1', quantity: half }, 'SpecificPackage', 'b3', '', targets)).toEqual({
+      ok: false,
+      error: 'errorTargetInsufficientStock',
+    });
+    expect(buildCorrection({ packageId: 'b1', quantity: third }, 'SpecificPackage', 'b3', '', targets).ok).toBe(true);
+    expect(buildCorrection(fromBox1, 'LooseStock', null, '', targets)).toEqual({ ok: false, error: 'errorTargetInsufficientStock' });
+  });
+
+  it('offers a correction only for a dose drawn from tracked stock, with nothing waiting to sync', () => {
+    const dose = {
+      stockSource: 'TrackedInventory',
+      outcome: 'Taken',
+      medicationId: 'm1',
+      allocations: [{ id: 'a1', sourceInUse: true }],
+      correctionPending: false,
+    };
+    expect(canCorrectSource(dose)).toBe(true);
+    expect(canCorrectSource({ ...dose, stockSource: 'UntrackedExternal' })).toBe(false);
+    expect(canCorrectSource({ ...dose, outcome: 'Skipped' })).toBe(false);
+    expect(canCorrectSource({ ...dose, allocations: [] })).toBe(false);
+    expect(canCorrectSource({ ...dose, medicationId: null })).toBe(false);
+    expect(canCorrectSource({ ...dose, correctionPending: true })).toBe(false);
+    expect(canCorrectSource({ ...dose, allocations: [{ id: 'pending:a1', sourceInUse: true }] })).toBe(false);
+  });
+
+  it('offers no correction of an allocation whose box was retired since, which the server refuses', () => {
+    const dose = {
+      stockSource: 'TrackedInventory',
+      outcome: 'Taken',
+      medicationId: 'm1',
+      allocations: [{ id: 'a1', sourceInUse: false }],
+      correctionPending: false,
+    };
+    expect(canCorrectSource(dose)).toBe(false);
+
+    // A split dose: the part from the box still in use may be moved, the other may not.
+    const split = [{ id: 'a1', sourceInUse: false }, { id: 'a2', sourceInUse: true }];
+    expect(canCorrectSource({ ...dose, allocations: split })).toBe(true);
+    expect(correctableAllocations(split)).toEqual([{ id: 'a2', sourceInUse: true }]);
   });
 });

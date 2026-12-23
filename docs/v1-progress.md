@@ -103,9 +103,14 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    carries it. **Web fixes (PR #81):** a medicine edit keeps its unit and manufacturer,
    and editable amounts are seeded as exact text (`1/2`, `1 2/5`). **Device check of
    parts 9 and 10 passed on 2026-12-23** in two short windows of 11 and 9 minutes, with
-   synthetic records only. The evidence is in `docs/mobile-resume-plan.md`. **Next exact
-   slice:** correcting a count or a dose's stock source on the phone. Those are the last
-   web-only actions; after them the phone can be released as `mobile-v1.1.0`.
+   synthetic records only. The evidence is in `docs/mobile-resume-plan.md`. **Part 11
+   (2026-12-23):** an accepted count and a dose's stock source corrected on the phone
+   (schema v11; server: `/activity` lists each dose's active allocations, a resent
+   correction is answered as made, an over-long correction reason or count note is a
+   400), and Android dialog buttons keep their translated case (an Expo config plugin).
+   The server change must deploy before a phone build that carries it. Not yet seen on
+   a device. **Next exact slice:** device check of part 11, then the `mobile-v1.1.0`
+   tag.
 2. **On the owner's computer**, a second session takes over the device work (hand-off
    prompt and Devir Notu on the Notion project page, 2026-10-11). It does, in order: push the `v1.0.1`
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install

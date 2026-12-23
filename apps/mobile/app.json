@@ -14,7 +14,8 @@
           "color": "#C8532F",
           "defaultChannel": "medication-reminders"
         }
-      ]
+      ],
+      "./plugins/with-alert-buttons-as-written.js"
     ],
     "ios": {
       "supportsTablet": true

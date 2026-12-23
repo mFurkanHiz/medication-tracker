@@ -383,6 +383,8 @@ export const tr = {
   errorSameSource: 'Kaynak aynı; düzeltecek bir şey yok.',
   errorAllocationNotActive: 'Bu kayıt daha önce düzeltilmiş.',
   errorAdministrationUntracked: 'Bu kullanım stoktan düşmedi; düzeltilecek bir kaynak yok.',
+  errorSourceRetired:
+    'Bu doz artık kullanılmayan bir kutudan düşmüş (atılmış, kaybolmuş veya arşivlenmiş); kaynağı düzeltilemez.',
   errorAccountExists: 'Bu e-posta ile hesap var.',
   errorPasswordMismatch: 'Şifreler eşleşmiyor.',
   errorInvalidCredentials: 'E-posta veya şifre hatalı.',
@@ -446,6 +448,9 @@ export const tr = {
   countingNote: 'Not',
   countingNoteOptional: 'isteğe bağlı',
   countingNothingEntered: 'Kaydetmek için en az bir miktar girin.',
+  countingNothingChanged: 'Kayıtlı sayımdan farklı bir satır yok; düzeltmek için en az bir miktarı değiştirin.',
+  countingCorrectionChangedOnly:
+    'Yalnızca değiştirdiğiniz satırlar gönderilir. Olduğu gibi bıraktığınız satır yeniden sayılmaz; sayımdan sonra kaydedilen dozlar korunur.',
   countingInvalidAmount: 'Bu miktar okunamadı.',
   countingAccepted: 'Sayım kaydedildi.',
   countingAdvanced: 'Gelişmiş: kutu bazlı sayım',
@@ -827,6 +832,8 @@ export const en: Record<MessageKey, string> = {
   errorSameSource: 'That is already the source; there is nothing to correct.',
   errorAllocationNotActive: 'This record has already been corrected.',
   errorAdministrationUntracked: 'This dose did not draw on stock, so there is no source to correct.',
+  errorSourceRetired:
+    'This dose came out of a package no longer in use (disposed, lost or archived), so its source cannot be corrected.',
   errorAccountExists: 'An account already exists for this email.',
   errorPasswordMismatch: 'The passwords do not match.',
   errorInvalidCredentials: 'That email or password is not correct.',
@@ -887,6 +894,9 @@ export const en: Record<MessageKey, string> = {
   countingNote: 'Note',
   countingNoteOptional: 'optional',
   countingNothingEntered: 'Enter at least one amount to record a count.',
+  countingNothingChanged: 'Nothing differs from the recorded count; change at least one amount to correct it.',
+  countingCorrectionChangedOnly:
+    'Only the rows you change are sent. A row left as it was is not counted again, so doses recorded since the count are kept.',
   countingInvalidAmount: 'That amount could not be read.',
   countingAccepted: 'Count recorded.',
   countingAdvanced: 'Advanced: count by box',
@@ -983,6 +993,7 @@ export function errorKey(code: string): MessageKey {
     same_source: 'errorSameSource',
     allocation_not_active: 'errorAllocationNotActive',
     administration_untracked: 'errorAdministrationUntracked',
+    source_retired: 'errorSourceRetired',
     account_exists: 'errorAccountExists',
     password_mismatch: 'errorPasswordMismatch',
     invalid_credentials: 'errorInvalidCredentials',

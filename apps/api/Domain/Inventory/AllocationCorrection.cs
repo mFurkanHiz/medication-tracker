@@ -30,12 +30,28 @@ public enum AllocationCorrectionRefusal
 
     /// <summary>The administration drew no tracked stock, so there is nothing to move.</summary>
     AdministrationIsUntracked = 6,
+
+    /// <summary>
+    /// The package the dose was drawn from has since been disposed, lost or archived.
+    /// Retiring it wrote off what it held; crediting the dose back to it would leave that
+    /// amount in a box nobody can use, counted in the total although it is physically gone.
+    /// </summary>
+    SourceRetired = 7,
 }
 
 /// <summary>
 /// An existing allocation, as the correction planner sees it.
 /// </summary>
-public sealed record ActiveAllocation(Guid AllocationId, Guid? PackageId, ExactQuantity Quantity, bool IsActive);
+/// <param name="SourceState">
+/// The state of the package the allocation drew from now; null for loose stock, or when
+/// the caller does not know it.
+/// </param>
+public sealed record ActiveAllocation(
+    Guid AllocationId,
+    Guid? PackageId,
+    ExactQuantity Quantity,
+    bool IsActive,
+    PackageState? SourceState = null);
 
 /// <summary>
 /// The append-only consequences of moving one allocation to a different source.
@@ -112,6 +128,12 @@ public static class AllocationCorrection
         if (!allocation.IsActive)
         {
             return AllocationCorrectionRefusal.AllocationNotActive;
+        }
+
+        if (allocation.PackageId is not null
+            && allocation.SourceState is not (null or PackageState.Sealed or PackageState.Opened))
+        {
+            return AllocationCorrectionRefusal.SourceRetired;
         }
 
         if (allocation.PackageId == target?.PackageId)

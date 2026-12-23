@@ -12,11 +12,12 @@ import {
 } from '../data/snapshot';
 import type { CommandRow } from '../data/command-queue';
 import { syncNow } from '../data/sync';
-import { describeCommand, describeTarget } from '../lib/commands';
+import { canCorrectSource, describeCommand, describeTarget } from '../lib/commands';
 import { entryKey, latenessLabel, outcomeKey, packageLabel, signedQuantity } from '../lib/history';
 import { formatMoment, localDate } from '../lib/local-date';
 import { formatQuantity } from '../lib/quantity';
-import { Badge, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/theme';
+import { Badge, Button, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/theme';
+import { CorrectSourceSheet } from './CorrectSourceSheet';
 
 /**
  * Everything that happened, as the server last listed it — the web's history screen,
@@ -28,7 +29,9 @@ import { Badge, Card, Notice, SectionTitle, palette, useTranslate } from '../ui/
  * recorded and the server has not acknowledged yet, at the top, so a dose taken on the
  * bus is not invisible until the bus has signal.
  *
- * Read-only: correcting a dose's stock source goes through the web for now.
+ * A recorded dose that drew on stock can have its source corrected here, as on the web's
+ * history: "I actually used Box 2". The correction is queued like any command and shown at
+ * once; until it syncs the dose says it is waiting and offers no second correction.
  */
 export function HistoryScreen({ session }: { session: Session }) {
   const { t, locale } = useTranslate();
@@ -37,6 +40,7 @@ export function HistoryScreen({ session }: { session: Session }) {
   const [history, setHistory] = useState<History | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [correcting, setCorrecting] = useState<HistoryAdministration | null>(null);
 
   const config = useMemo(
     () => ({ apiUrl: session.apiUrl, accessToken: session.accessToken }),
@@ -114,7 +118,7 @@ export function HistoryScreen({ session }: { session: Session }) {
       {history.administrations.length > 0 ? (
         <Section title={t('historyAdministrations')}>
           {history.administrations.map((row) => (
-            <AdministrationRow key={row.id} row={row} locale={locale} />
+            <AdministrationRow key={row.id} row={row} locale={locale} onCorrect={() => setCorrecting(row)} />
           ))}
         </Section>
       ) : null}
@@ -125,6 +129,18 @@ export function HistoryScreen({ session }: { session: Session }) {
             <InventoryRow key={row.id} row={row} locale={locale} />
           ))}
         </Section>
+      ) : null}
+
+      {correcting?.medicationId ? (
+        <CorrectSourceSheet
+          dose={correcting}
+          medicationId={correcting.medicationId}
+          onClose={() => setCorrecting(null)}
+          onQueued={() => {
+            setCorrecting(null);
+            void reload();
+          }}
+        />
       ) : null}
     </ScrollView>
   );
@@ -202,7 +218,7 @@ function CorrectionRow({ row, locale }: { row: HistoryCorrection; locale: string
   );
 }
 
-function AdministrationRow({ row, locale }: { row: HistoryAdministration; locale: string }) {
+function AdministrationRow({ row, locale, onCorrect }: { row: HistoryAdministration; locale: string; onCorrect: () => void }) {
   const { t } = useTranslate();
   const outcome = outcomeKey(row.outcome);
   const lateness = latenessLabel(row.latenessMinutes, t);
@@ -223,8 +239,16 @@ function AdministrationRow({ row, locale }: { row: HistoryAdministration; locale
         {row.stockSource === 'UntrackedExternal' ? <Badge tone="warning" label={t('untrackedSource')} /> : null}
         {/* Lateness is derived from the timestamps, never stored as a status. */}
         {lateness ? <Badge label={lateness} /> : null}
+        {row.correctionPending ? <Badge tone="warning" label={`${t('correctSource')} · ${t('pendingLabel')}`} /> : null}
       </View>
+      {row.allocations.length > 0 ? (
+        <Text style={styles.muted}>
+          {t('takenFrom')}{' '}
+          {row.allocations.map((allocation) => `${packageLabel(allocation.packageLabel, t)} (${formatQuantity(allocation.quantity)})`).join(', ')}
+        </Text>
+      ) : null}
       <Text style={styles.time}>{formatMoment(row.occurredAt, locale)}</Text>
+      {canCorrectSource(row) ? <Button tone="quiet" label={t('correctSource')} onPress={onCorrect} /> : null}
     </Card>
   );
 }

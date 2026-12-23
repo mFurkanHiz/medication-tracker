@@ -3,6 +3,7 @@ import {
   api,
   type ActivityResponse,
   type ApiConfig,
+  type CountSession,
   type DoseConflict,
   type RecurrencePattern,
   type TodayResponse,
@@ -14,7 +15,7 @@ import type { PlanShape } from '../lib/plans';
 import type { ReminderPlan } from '../notifications/reminders';
 import { governedVersions } from '../notifications/schedule';
 import { applyQueuedEffects, listCommands, type CommandRow } from './command-queue';
-import { META, writeMeta } from './database';
+import { META, readMeta, writeMeta } from './database';
 
 /**
  * The cached view of what the server last said, plus the overlay of what this device
@@ -82,15 +83,18 @@ export async function refreshSnapshot(
   localDate: string,
   now: string,
 ): Promise<void> {
-  const [workspace, today, activity] = await Promise.all([
+  const [workspace, today, activity, counts] = await Promise.all([
     api.workspace(config, householdId),
     api.today(config, householdId, localDate),
     api.activity(config, householdId),
+    // Past counts are a side read: when only they fail, the refresh still lands and the
+    // last list stays cached. A stale "may be corrected" is refused by the server and shown.
+    api.countSessions(config, householdId).catch(() => null),
   ]);
 
   await db.withTransactionAsync(async () => {
     await db.execAsync(
-      'DELETE FROM people; DELETE FROM medications; DELETE FROM packages; DELETE FROM plans; DELETE FROM plan_versions; DELETE FROM due_doses; DELETE FROM activity_entries;',
+      'DELETE FROM people; DELETE FROM medications; DELETE FROM packages; DELETE FROM plans; DELETE FROM plan_versions; DELETE FROM due_doses; DELETE FROM activity_entries; DELETE FROM activity_allocations;',
     );
 
     await writePeople(db, workspace);
@@ -98,6 +102,10 @@ export async function refreshSnapshot(
     await writePlans(db, workspace);
     await writeDue(db, today, localDate);
     await writeActivity(db, activity);
+    if (counts) {
+      // In the same transaction as the stock, so "may be corrected" matches the numbers shown.
+      await writeMeta(db, META.countSessions, JSON.stringify({ fetchedAt: now, sessions: counts.sessions }));
+    }
 
     // What this device decided and the server has not heard yet goes back on top.
     await applyQueuedEffects(db);
@@ -313,6 +321,22 @@ async function writeActivity(db: SQLiteDatabase, activity: ActivityResponse): Pr
       null, event.actualQuantity?.numerator ?? null, event.actualQuantity?.denominator ?? null,
       event.scheduledFor, event.latenessMinutes, null, null,
     );
+
+    // Where the dose was drawn from, active allocations only. An older server sends none,
+    // and then no dose offers a correction.
+    for (const allocation of event.allocations ?? []) {
+      await db.runAsync(
+        `INSERT INTO activity_allocations (
+           id, administration_event_id, package_id, package_label, quantity_numerator, quantity_denominator
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+        allocation.id,
+        event.id,
+        allocation.packageId,
+        allocation.packageLabel,
+        allocation.quantity.numerator,
+        allocation.quantity.denominator,
+      );
+    }
   }
 
   for (const correction of activity.allocationCorrections) {
@@ -323,6 +347,24 @@ async function writeActivity(db: SQLiteDatabase, activity: ActivityResponse): Pr
       correction.quantity.numerator, correction.quantity.denominator, null, null,
       correction.reason, correction.administrationEventId,
     );
+  }
+}
+
+/**
+ * The past counts as last synced, newest first; null before the first sync that brought
+ * them, or when the cache cannot be read (the next sync writes it again).
+ */
+export async function readCountSessions(db: SQLiteDatabase): Promise<CountSession[] | null> {
+  const value = await readMeta(db, META.countSessions);
+  if (value === null) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(value) as { sessions?: unknown };
+    return Array.isArray(parsed.sessions) ? (parsed.sessions as CountSession[]) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -382,8 +424,28 @@ export type HistoryInventory = {
   recordedAt: string;
 };
 
+/** One box or the loose stock a recorded dose was drawn from, as the server last listed it. */
+export type HistoryAllocation = {
+  /** The server's allocation id, or `pending:<id>` for one a queued correction replaced. */
+  id: string;
+  packageId: string | null;
+  packageLabel: number | null;
+  quantity: Quantity;
+  /**
+   * False when the box it came from is no longer sealed or opened here (disposed, lost or
+   * archived, or not cached at all). The server refuses to correct such an allocation
+   * (`source_retired`): retiring the box wrote off what it held, and crediting the dose
+   * back to it would count stock that is gone. The loose stock is always in use.
+   */
+  sourceInUse: boolean;
+};
+
 export type HistoryAdministration = {
   id: string;
+  /** The server's id for the dose, without the cache's `administration:` prefix. */
+  administrationId: string;
+  personId: string | null;
+  medicationId: string | null;
   personName: string;
   medicationName: string;
   outcome: string;
@@ -391,6 +453,9 @@ export type HistoryAdministration = {
   quantity: Quantity | null;
   latenessMinutes: number | null;
   occurredAt: string;
+  allocations: HistoryAllocation[];
+  /** True while a stock-source correction of this dose is queued and not yet sent. */
+  correctionPending: boolean;
 };
 
 export type HistoryCorrection = {
@@ -442,11 +507,13 @@ export async function readHistory(db: SQLiteDatabase): Promise<History> {
   );
 
   const administrations = await db.getAllAsync<{
-    id: string; personName: string | null; medicationName: string | null; outcome: string;
+    id: string; personId: string | null; medicationId: string | null;
+    personName: string | null; medicationName: string | null; outcome: string;
     stockSource: string | null; numerator: number | null; denominator: number | null;
     latenessMinutes: number | null; occurredAt: string;
   }>(
-    `SELECT a.id, p.name AS personName, m.name AS medicationName, a.detail AS outcome,
+    `SELECT a.id, a.person_id AS personId, a.medication_id AS medicationId,
+            p.name AS personName, m.name AS medicationName, a.detail AS outcome,
             a.stock_source AS stockSource,
             a.quantity_numerator AS numerator, a.quantity_denominator AS denominator,
             a.lateness_minutes AS latenessMinutes, a.occurred_at AS occurredAt
@@ -471,6 +538,38 @@ export async function readHistory(db: SQLiteDatabase): Promise<History> {
        LEFT JOIN medications m      ON m.id = e.medication_id
       WHERE c.kind = 'correction'
       ORDER BY c.recorded_at DESC`,
+  );
+
+  const allocationRows = await db.getAllAsync<{
+    id: string; administrationEventId: string; packageId: string | null; packageLabel: number | null;
+    numerator: number; denominator: number; sourceInUse: number;
+  }>(
+    `SELECT a.id, a.administration_event_id AS administrationEventId, a.package_id AS packageId,
+            a.package_label AS packageLabel, a.quantity_numerator AS numerator, a.quantity_denominator AS denominator,
+            CASE WHEN a.package_id IS NULL OR p.state IN ('Sealed', 'Opened') THEN 1 ELSE 0 END AS sourceInUse
+       FROM activity_allocations a
+       LEFT JOIN packages p ON p.id = a.package_id
+      ORDER BY a.package_label IS NULL, a.package_label, a.id`,
+  );
+  const allocationsOf = new Map<string, HistoryAllocation[]>();
+  for (const row of allocationRows) {
+    const list = allocationsOf.get(row.administrationEventId) ?? [];
+    list.push({
+      id: row.id,
+      packageId: row.packageId,
+      packageLabel: row.packageLabel,
+      quantity: { numerator: row.numerator, denominator: row.denominator },
+      sourceInUse: row.sourceInUse === 1,
+    });
+    allocationsOf.set(row.administrationEventId, list);
+  }
+
+  const commands = await listCommands(db, 'queued');
+  const correcting = new Set(
+    commands
+      .filter((command) => command.kind === 'allocation.correct')
+      .map((command) => administrationIdOf(command.payload))
+      .filter((id): id is string => id !== null),
   );
 
   // Queued, not yet acknowledged: the outbox still holds the command. A local dose the
@@ -499,7 +598,7 @@ export async function readHistory(db: SQLiteDatabase): Promise<History> {
       quantity: quantity(row.numerator, row.denominator),
       occurredAt: row.occurredAt,
     })),
-    commands: await listCommands(db, 'queued'),
+    commands,
     corrections: corrections.map((row) => ({
       id: row.id,
       medicationName: row.medicationName,
@@ -509,16 +608,24 @@ export async function readHistory(db: SQLiteDatabase): Promise<History> {
       reason: row.reason,
       recordedAt: row.recordedAt,
     })),
-    administrations: administrations.map((row) => ({
-      id: row.id,
-      personName: row.personName ?? '—',
-      medicationName: row.medicationName ?? '—',
-      outcome: row.outcome,
-      stockSource: row.stockSource ?? '',
-      quantity: quantity(row.numerator, row.denominator),
-      latenessMinutes: row.latenessMinutes,
-      occurredAt: row.occurredAt,
-    })),
+    administrations: administrations.map((row) => {
+      const administrationId = row.id.replace(/^administration:/, '');
+      return {
+        id: row.id,
+        administrationId,
+        personId: row.personId,
+        medicationId: row.medicationId,
+        personName: row.personName ?? '—',
+        medicationName: row.medicationName ?? '—',
+        outcome: row.outcome,
+        stockSource: row.stockSource ?? '',
+        quantity: quantity(row.numerator, row.denominator),
+        latenessMinutes: row.latenessMinutes,
+        occurredAt: row.occurredAt,
+        allocations: allocationsOf.get(administrationId) ?? [],
+        correctionPending: correcting.has(administrationId),
+      };
+    }),
     inventory: inventory.map((row) => ({
       id: row.id,
       medicationName: row.medicationName ?? '—',
@@ -529,6 +636,16 @@ export async function readHistory(db: SQLiteDatabase): Promise<History> {
       recordedAt: row.recordedAt,
     })),
   };
+}
+
+/** The dose a queued stock-source correction is for, read from its payload. */
+function administrationIdOf(payload: string): string | null {
+  try {
+    const body = JSON.parse(payload) as { administrationId?: unknown };
+    return typeof body.administrationId === 'string' ? body.administrationId : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1027,6 +1144,59 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
     instructions: row.instructions,
     detailsCached: row.detailsCached === 1,
   }));
+}
+
+/** Where a recorded dose's amount may be moved to: the boxes it may draw from, and the loose stock. */
+export type CorrectionTargets = {
+  /** Named by ordinal only, as the web's correction dialog names them. */
+  boxes: { id: string; ordinal: number; remaining: Quantity }[];
+  loose: Quantity;
+};
+
+/**
+ * The sources a stock-source correction may name for a dose of this medicine taken by
+ * this person: sealed or opened boxes that are not in someone else's hands (the server's
+ * eligibility rule, `PackageConsumptionPolicy.IsEligible`), and the loose stock, worked
+ * out exactly as the Stock screen does — the total less every sealed or opened box.
+ */
+export async function readCorrectionTargets(
+  db: SQLiteDatabase,
+  medicationId: string,
+  personId: string | null,
+): Promise<CorrectionTargets> {
+  const rows = await db.getAllAsync<{
+    id: string;
+    ordinal: number;
+    state: string;
+    holderPersonId: string | null;
+    remainingNumerator: number;
+    remainingDenominator: number;
+  }>(
+    `SELECT id, ordinal, state, holder_person_id AS holderPersonId,
+            remaining_numerator AS remainingNumerator, remaining_denominator AS remainingDenominator
+       FROM packages
+      WHERE medication_id = ? AND state IN ('Sealed', 'Opened')
+      ORDER BY ordinal`,
+    medicationId,
+  );
+  const medication = await db.getFirstAsync<{ totalNumerator: number; totalDenominator: number }>(
+    'SELECT total_numerator AS totalNumerator, total_denominator AS totalDenominator FROM medications WHERE id = ?',
+    medicationId,
+  );
+
+  const remaining = (row: (typeof rows)[number]): Quantity => ({
+    numerator: row.remainingNumerator,
+    denominator: row.remainingDenominator,
+  });
+  const total = medication ? { numerator: medication.totalNumerator, denominator: medication.totalDenominator } : ZERO;
+  const loose = subtractQuantity(total, addQuantities(rows.map(remaining)));
+
+  return {
+    boxes: rows
+      .filter((row) => row.holderPersonId === null || row.holderPersonId === personId)
+      .map((row) => ({ id: row.id, ordinal: row.ordinal, remaining: remaining(row) })),
+    loose: compareQuantities(loose, ZERO) < 0 ? ZERO : loose,
+  };
 }
 
 /** Packages a dose may be drawn from, for the advanced source picker. */

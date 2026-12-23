@@ -118,6 +118,12 @@ const TABLES_ADDED_IN = {
       'local_time TEXT', 'time_zone_id TEXT NOT NULL', 'is_paused INTEGER NOT NULL DEFAULT 0',
     ],
   },
+  11: {
+    activity_allocations: [
+      'id TEXT PRIMARY KEY', 'administration_event_id TEXT NOT NULL', 'package_id TEXT', 'package_label INTEGER',
+      'quantity_numerator INTEGER NOT NULL', 'quantity_denominator INTEGER NOT NULL CHECK(quantity_denominator > 0)',
+    ],
+  },
 };
 
 /** The version a table first exists at: 1 for the base tables. */
@@ -363,6 +369,11 @@ try {
     check('leaves the plan unsynced for editing, its hidden details empty',
       row?.details_cached === 0 && row?.minimum_interval_minutes === null && row?.instructions === null,
       `details_cached was ${row?.details_cached}`);
+
+    // A dose cached before its allocations were offers no correction until the next sync
+    // lists where it was drawn from; the new table starts empty rather than guessed at.
+    check('leaves the dose allocations empty until the next sync',
+      db.prepare('SELECT count(*) AS n FROM activity_allocations').get().n === 0);
 
     // --------------------------------------------------------------- idempotent ----
     await migrateDatabase(adapt(db));

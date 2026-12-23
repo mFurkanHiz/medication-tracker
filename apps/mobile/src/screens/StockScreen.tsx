@@ -36,7 +36,7 @@ import { EditPackageSheet } from './EditPackageSheet';
  * decision at once and the server hears on the next sync. Added stock has no box until
  * the server names it, so it waits as a pending line under the medicine; a loan has no id
  * until the server gives one, so a box lent from the phone cannot be returned from the
- * phone until that sync. Counting opens its own sheet, and so does defining a new
+ * phone until that sync. Counting, and correcting a past count, opens its own sheet, and so does defining a new
  * medicine: it is on the phone at once, with no stock, under an id the phone chose.
  * Editing a medicine's everyday fields and archiving it sit behind the medicine's own
  * "other actions"; an archived medicine waits at the bottom, to be restored.
@@ -199,7 +199,7 @@ export function StockScreen({ session }: { session: Session }) {
         </View>
 
         {queued
-          .filter((command) => command.kind === 'inventory.count')
+          .filter((command) => command.kind === 'inventory.count' || command.kind === 'inventory.revise')
           .map((command) => (
             <Card key={command.idempotencyKey}>
               <View style={styles.pendingRow}>
@@ -364,10 +364,12 @@ function MedicationCard({
   const [showOther, setShowOther] = useState(false);
   const unit = row.unit.toLowerCase();
   // Added stock and the medicine's own decisions (an edit, or a restore — with the archive before
-  // it, when both still wait) stay as lines under it until they sync.
+  // it, when both still wait) stay as lines under it until they sync; so does a dose's
+  // stock-source correction, which has already moved the amount between its boxes here.
   const pendingLines = queued.filter(
     (command) =>
       command.kind === 'stock.add' ||
+      command.kind === 'allocation.correct' ||
       command.kind === 'medication.update' ||
       command.kind === 'medication.archive' ||
       command.kind === 'medication.restore',

@@ -263,4 +263,47 @@ describe('the governing-version rule across a plan\'s versions', () => {
     expect(canRepeatOnDevice(earlier, TODAY)).toBe(false);
     expect(canRepeatOnDevice(latest, TODAY)).toBe(false);
   });
+
+  // A plan edited on the phone: the server's version and the one queued under its own
+  // pending id, as readReminderPlans hands them over before the server has heard.
+  const withId = (planVersionId: string, versionNumber: number, overrides: Partial<DueRule>) => ({
+    ...versioned(versionNumber, overrides),
+    planVersionId,
+  });
+
+  it('keeps the server version reminding until a queued edit dated ahead begins', () => {
+    const governed = governedVersions([
+      withId('server-v1', 1, { effectiveFrom: '2026-10-01' }),
+      withId('pending:plan-1:2', 2, { effectiveFrom: '2026-10-08' }),
+    ]);
+
+    expect(governed.map((v) => [v.planVersionId, v.effectiveFrom, v.effectiveTo])).toEqual([
+      ['server-v1', '2026-10-01', '2026-10-07'],
+      ['pending:plan-1:2', '2026-10-08', null],
+    ]);
+  });
+
+  it('gives two queued edits, each under its own pending id, a span each', () => {
+    const governed = governedVersions([
+      withId('server-v1', 1, {}),
+      withId('pending:plan-1:2', 2, { effectiveFrom: '2026-10-08' }),
+      withId('pending:plan-1:3', 3, { effectiveFrom: '2026-10-12' }),
+    ]);
+
+    expect(governed.map((v) => [v.planVersionId, v.effectiveTo])).toEqual([
+      ['server-v1', '2026-10-07'],
+      ['pending:plan-1:2', '2026-10-11'],
+      ['pending:plan-1:3', null],
+    ]);
+
+    const days = governed.flatMap((version) =>
+      upcomingDueDays(version, TODAY).map((day) => `${version.versionNumber}:${formatDay(day)}`),
+    );
+    expect(days.slice(0, 9)).toEqual([
+      '1:2026-10-05', '1:2026-10-06', '1:2026-10-07',
+      '2:2026-10-08', '2:2026-10-09', '2:2026-10-10', '2:2026-10-11',
+      '3:2026-10-12', '3:2026-10-13',
+    ]);
+    expect(new Set(days.map((entry) => entry.split(':')[1])).size).toBe(days.length);
+  });
 });

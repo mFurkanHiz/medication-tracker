@@ -10,6 +10,7 @@ import type {
   SetPlanPausedRequest,
   UpdateMedicationRequest,
   UpdatePackageRequest,
+  UpdatePlanRequest,
 } from './api';
 import type { MessageKey, Translate } from './i18n';
 import { describeSchedule, type PlanShape } from './plans';
@@ -44,7 +45,9 @@ export type CommandKind =
   | 'medication.update'
   | 'medication.archive'
   | 'medication.restore'
-  | 'plan.create';
+  | 'plan.create'
+  | 'plan.update'
+  | 'plan.delete';
 
 export type CommandPayload =
   | { kind: 'plan.pause'; body: SetPlanPausedRequest }
@@ -69,7 +72,9 @@ export type CommandPayload =
   | { kind: 'medication.update'; body: UpdateMedicationRequest }
   | { kind: 'medication.archive'; body: Record<string, never> }
   | { kind: 'medication.restore'; body: Record<string, never> }
-  | { kind: 'plan.create'; body: CreatePlanRequest };
+  | { kind: 'plan.create'; body: CreatePlanRequest }
+  | { kind: 'plan.update'; body: UpdatePlanRequest }
+  | { kind: 'plan.delete'; body: Record<string, never> };
 
 /** The kinds whose target is a box, for the queue's joins and the Stock screen's badges. */
 export const PACKAGE_COMMAND_KINDS: readonly CommandKind[] = [
@@ -142,6 +147,11 @@ export function describeCommand(kind: string, payload: unknown, t: Translate): s
       return t('restoreMedication');
     case 'plan.create':
       return `${t('addPlan')} · ${describeSchedule(planShapeOf(body), t)}`;
+    // The edit's new schedule travels in the body; the medicine is named by the queue's join.
+    case 'plan.update':
+      return `${t('editPlan')} · ${describeSchedule(planShapeOf(body), t)}`;
+    case 'plan.delete':
+      return t('deletePlan');
     default:
       return kind;
   }
@@ -560,7 +570,8 @@ export type MedicationUpdateOutcome =
  * sheet's rules and limits, every other detail exactly as cached, never blanked.
  *
  * The unit stays as cached while the form does; a new form sends none, so the server
- * derives it as it does for the web. Unlike the web, the phone sends the unit and the
+ * derives it as it does on create. The web follows the same rule
+ * (`apps/web/src/lib/medication-definition.ts`): both clients send the unit and the
  * manufacturer back rather than resetting them.
  */
 export function buildMedicationUpdate(cached: MedicationDetails, form: MedicationForm): MedicationUpdateOutcome {
@@ -629,6 +640,194 @@ export function archiveMessage(kind: 'person' | 'medication', standingPlans: num
         ];
 
   return parts.join('\n\n');
+}
+
+/** The later of two `YYYY-MM-DD` days; a missing second day yields the first. The web's `laterOf`. */
+export function laterOf(day: string, other: string | null | undefined): string {
+  return other && other > day ? other : day;
+}
+
+/**
+ * The id a version appended on the phone goes by until the server names it, one per
+ * version number. The number matters: the reminder query leaves out the history row whose
+ * id is the plan's current one, so two queued appends under one id (an edit after an
+ * edit, or after a restart) would hide the version between them, and the wrong version
+ * would remind.
+ */
+export function pendingVersionId(planId: string, versionNumber: number): string {
+  return `pending:${planId}:${versionNumber}`;
+}
+
+/**
+ * A plan as the phone cached it: every detail the server's PUT replaces. The Plans
+ * screen's row is one. `detailsCached` is false on a row cached before schema v10 and
+ * not refreshed since, whose minimum gap and instructions are not on the phone yet.
+ */
+export type PlanDetails = {
+  id: string;
+  personId: string;
+  medicationId: string;
+  dose: Quantity;
+  kind: 'Scheduled' | 'AsNeeded';
+  pattern: RecurrencePattern;
+  weekdayMask: number | null;
+  intervalDays: number | null;
+  dayOfMonth: number | null;
+  intervalMonths: number | null;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  localTime: string | null;
+  timeZoneId: string;
+  dayPeriod: string | null;
+  mealRelation: string | null;
+  minimumIntervalMinutes: number | null;
+  instructions: string | null;
+  detailsCached: boolean;
+};
+
+/**
+ * The edit sheet's first state: the cached version as the add sheet's fields, the dose
+ * as exact text (so 1/2 goes back as 1/2), and a start that is today unless the version
+ * starts later — the web's default, so the edit reaches no day before it is made.
+ */
+export function planEditSeed(row: PlanDetails, today: string): PlanForm {
+  return {
+    personId: row.personId,
+    medicationId: row.medicationId,
+    dose: quantityInputText(row.dose),
+    schedule: row.kind === 'AsNeeded' ? 'AsNeeded' : row.pattern,
+    weekdayMask: row.weekdayMask ?? 0,
+    intervalDays: row.intervalDays === null ? '2' : String(row.intervalDays),
+    dayOfMonth: row.dayOfMonth === null ? '1' : String(row.dayOfMonth),
+    intervalMonths: row.intervalMonths === null ? '1' : String(row.intervalMonths),
+    localTime: row.localTime?.slice(0, 5) ?? '08:00',
+    dayPeriod: row.dayPeriod ?? '',
+    mealRelation: row.mealRelation ?? '',
+    effectiveFrom: laterOf(today, row.effectiveFrom),
+    effectiveTo: row.effectiveTo ?? '',
+  };
+}
+
+export type PlanUpdateOutcome = { ok: true; body: UpdatePlanRequest } | { ok: false; error: MessageKey };
+
+/**
+ * The edit sheet as the server's whole-version PUT: the shown fields by the add sheet's
+ * rules, the person and medicine always the cached ones, and the minimum gap and the
+ * instructions exactly as cached, null included — the server drops what is omitted.
+ *
+ * Stricter than the web in one place: the start may not be cleared. A version with no
+ * start has always started, so it would govern every past day and rewrite history.
+ */
+export function buildPlanUpdate(cached: PlanDetails, form: PlanForm, timeZoneId: string): PlanUpdateOutcome {
+  if (!cached.detailsCached) {
+    return { ok: false, error: 'planDetailsNotSynced' };
+  }
+
+  const from = form.effectiveFrom.trim();
+  if (from === '') {
+    return { ok: false, error: 'invalidDate' };
+  }
+
+  // The server's only date rule for an edit, heard now rather than after the next sync.
+  if (isValidDay(from) && cached.effectiveFrom !== null && from < cached.effectiveFrom) {
+    return { ok: false, error: 'errorBeforeCurrentVersion' };
+  }
+
+  const shown = buildPlan({ ...form, personId: cached.personId, medicationId: cached.medicationId }, timeZoneId);
+  if (!shown.ok) {
+    return shown;
+  }
+
+  return {
+    ok: true,
+    body: { ...shown.body, minimumIntervalMinutes: cached.minimumIntervalMinutes, instructions: cached.instructions },
+  };
+}
+
+/** A cached version in the columns a phone edit compares, as the queue's SQL reads them. */
+export type PlanVersionFields = {
+  doseNumerator: number;
+  doseDenominator: number;
+  kind: string;
+  pattern: string;
+  weekdayMask: number | null;
+  intervalDays: number | null;
+  dayOfMonth: number | null;
+  intervalMonths: number | null;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  localTime: string | null;
+  timeZoneId: string;
+  dayPeriod: string | null;
+  mealRelation: string | null;
+  minimumIntervalMinutes: number | null;
+  instructions: string | null;
+};
+
+/**
+ * Whether a queued edit would change nothing about the cached version — the server's
+ * no-op rule. Re-applied after a refresh that already lists the version the server
+ * appended for it, the edit must not stack a second one on the phone.
+ */
+export function planUpdateIsNoOp(current: PlanVersionFields, body: UpdatePlanRequest): boolean {
+  const same = <T>(a: T | null | undefined, b: T | null | undefined) => (a ?? null) === (b ?? null);
+  const instructions = (value: string | null | undefined) =>
+    typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+
+  return (
+    compareQuantities(
+      { numerator: current.doseNumerator, denominator: current.doseDenominator },
+      { numerator: body.doseNumerator, denominator: body.doseDenominator },
+    ) === 0 &&
+    current.kind === body.kind &&
+    current.pattern === body.pattern &&
+    same(current.weekdayMask, body.weekdayMask) &&
+    same(current.intervalDays, body.intervalDays) &&
+    same(current.dayOfMonth, body.dayOfMonth) &&
+    same(current.intervalMonths, body.intervalMonths) &&
+    same(current.effectiveFrom, body.effectiveFrom) &&
+    same(current.effectiveTo, body.effectiveTo) &&
+    same(current.localTime, body.localTime) &&
+    current.timeZoneId === body.timeZoneId &&
+    same(current.dayPeriod, body.dayPeriod) &&
+    same(current.mealRelation, body.mealRelation) &&
+    same(current.minimumIntervalMinutes, body.minimumIntervalMinutes) &&
+    instructions(current.instructions) === instructions(body.instructions)
+  );
+}
+
+/** A cached plan in the columns {@link planUpdateIsNoOp} compares. */
+export function planDetailsAsVersion(row: PlanDetails): PlanVersionFields {
+  return {
+    doseNumerator: row.dose.numerator,
+    doseDenominator: row.dose.denominator,
+    kind: row.kind,
+    pattern: row.pattern,
+    weekdayMask: row.weekdayMask,
+    intervalDays: row.intervalDays,
+    dayOfMonth: row.dayOfMonth,
+    intervalMonths: row.intervalMonths,
+    effectiveFrom: row.effectiveFrom,
+    effectiveTo: row.effectiveTo,
+    localTime: row.localTime,
+    timeZoneId: row.timeZoneId,
+    dayPeriod: row.dayPeriod,
+    mealRelation: row.mealRelation,
+    minimumIntervalMinutes: row.minimumIntervalMinutes,
+    instructions: row.instructions,
+  };
+}
+
+/**
+ * Whether an edit changes nothing but its start. The seed starts today, so an untouched
+ * Save of a plan that started earlier differs from the cached version in the start
+ * alone — and the server, which counts the start, would append a version from today.
+ * That version would hide today's doses until the next sync and then list a slot already
+ * recorded under the old version as due again. Such an edit is not queued: a version
+ * that only restarts the same schedule changes nothing about any day.
+ */
+export function planEditChangesNothing(cached: PlanDetails, body: UpdatePlanRequest): boolean {
+  return planUpdateIsNoOp(planDetailsAsVersion(cached), { ...body, effectiveFrom: cached.effectiveFrom });
 }
 
 /** The web's schedule choices: the five patterns, and "as needed" standing in for a kind. */

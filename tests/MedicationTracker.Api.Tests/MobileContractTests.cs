@@ -64,8 +64,10 @@ public sealed class MobileContractTests
     [
         "id", "versionId", "personId", "medicationDefinitionId", "dose", "kind",
         "pattern", "weekdayMask", "intervalDays", "effectiveFrom", "effectiveTo",
-        "localTime", "timeZoneId", "dayPeriod", "mealRelation",
-        "minimumIntervalMinutes", "instructions", "isPaused",
+        "localTime", "timeZoneId", "dayPeriod", "mealRelation", "isPaused",
+
+        // Read since mobile schema v10: the plan edit sheet sends both back whole.
+        "minimumIntervalMinutes", "instructions",
 
         // Read since mobile schema v3: the monthly patterns of server Sprint 7.
         "dayOfMonth", "intervalMonths",
@@ -946,6 +948,157 @@ public sealed class MobileContractTests
         // And the workspace reads back exactly as it did before the save.
         var after = await client.GetOk($"/api/households/{household}/workspace");
         Assert.Equal(row.GetRawText(), Assert.Single(after.GetProperty("medications").EnumerateArray()).GetRawText());
+    }
+
+    /// <summary>
+    /// The plan edit and delete the phone queues answer a replay as the decision already
+    /// taken. The phone sends an edit back whole from its cache of <c>/workspace</c>, the
+    /// minimum gap and the instructions it does not show included: sent twice, it is one
+    /// version and one event, and the hidden details survive. A delete sent twice is one
+    /// deletion. A plan the household never had is a 404 on both, which the phone shows.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task The_plan_edit_and_delete_the_phone_queues_can_be_replayed()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+        var (person, definition) = await SyntheticHouseholdAsync(client, household);
+        var plan = await PlanAsync(client, household, person, definition);
+        var planPath = $"/api/households/{household}/plans/{plan}";
+        await using var db = harness.NewDbContext();
+
+        Task<int> EventsAsync(ChangeKind kind) => db.TreatmentPlanChangeEvents.AsNoTracking()
+            .CountAsync(e => e.TreatmentPlanId == plan && e.Kind == kind);
+        Task<int> VersionsAsync() => db.TreatmentPlanVersions.AsNoTracking()
+            .CountAsync(version => version.TreatmentPlanId == plan);
+
+        var workspace = await client.GetOk($"/api/households/{household}/workspace");
+        var row = Assert.Single(workspace.GetProperty("plans").EnumerateArray());
+        AssertEveryFieldPresent(row, WorkspacePlanFields);
+
+        static string? Text(JsonElement element, string property) => element.GetProperty(property).GetString();
+        static int? Number(JsonElement element, string property) =>
+            element.GetProperty(property).ValueKind == JsonValueKind.Null ? null : element.GetProperty(property).GetInt32();
+
+        // The phone's body: the shown fields as edited (a whole tablet, from today), the
+        // rest exactly as the workspace listed them — and the time as the phone's
+        // buildPlan sends it, which is only for a scheduled plan with no part of the day.
+        // This plan, made through the API, has both an 08:00 and a morning; the phone's
+        // edit keeps the morning and drops the exact time, as the web's does.
+        var dayPeriod = Text(row, "dayPeriod");
+        var sendsTime = Text(row, "kind") == "Scheduled" && dayPeriod is null;
+        Assert.False(sendsTime);
+        var body = new
+        {
+            personId = row.GetProperty("personId").GetGuid(),
+            medicationDefinitionId = row.GetProperty("medicationDefinitionId").GetGuid(),
+            doseNumerator = 1,
+            doseDenominator = 1,
+            timeZoneId = Text(row, "timeZoneId"),
+            kind = Text(row, "kind"),
+            pattern = Text(row, "pattern"),
+            weekdayMask = Number(row, "weekdayMask"),
+            intervalDays = Number(row, "intervalDays"),
+            dayOfMonth = Number(row, "dayOfMonth"),
+            intervalMonths = Number(row, "intervalMonths"),
+            effectiveFrom = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd"),
+            effectiveTo = Text(row, "effectiveTo"),
+            localTime = sendsTime ? Text(row, "localTime") : null,
+            dayPeriod,
+            mealRelation = Text(row, "mealRelation"),
+            minimumIntervalMinutes = Number(row, "minimumIntervalMinutes"),
+            instructions = Text(row, "instructions"),
+        };
+
+        var versionsBefore = await VersionsAsync();
+
+        // The same edit, twice: one version appended, one event, the same answer.
+        var first = await client.PutOk(planPath, body);
+        var second = await client.PutOk(planPath, body);
+        Assert.Equal(first.GetProperty("versionId").GetGuid(), second.GetProperty("versionId").GetGuid());
+        Assert.Equal(2, first.GetProperty("versionNumber").GetInt32());
+        Assert.Equal(2, second.GetProperty("versionNumber").GetInt32());
+        Assert.Equal(versionsBefore + 1, await VersionsAsync());
+        Assert.Equal(1, await EventsAsync(ChangeKind.VersionAppended));
+
+        // The details the phone does not show came back whole, so they were not dropped.
+        var appended = await db.TreatmentPlanVersions.AsNoTracking()
+            .SingleAsync(version => version.Id == first.GetProperty("versionId").GetGuid());
+        Assert.Equal(new Domain.Quantities.ExactQuantity(1, 1), appended.Dose);
+        Assert.Equal(360, appended.MinimumIntervalMinutes);
+        Assert.Equal("Synthetic instruction", appended.Instructions);
+
+        // The time the phone does not send next to a part of the day is dropped, by
+        // decision: the new version reminds in the morning, as its part of the day says.
+        Assert.Null(appended.LocalTime);
+        Assert.Equal(Domain.Scheduling.DayPeriod.Morning, appended.DayPeriod);
+
+        // The delete, twice: one deletion, its date unmoved, and the plan leaves the list.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(planPath)).StatusCode);
+        var deletedAt = (await db.TreatmentPlans.AsNoTracking().SingleAsync(p => p.Id == plan)).DeletedAt;
+        Assert.NotNull(deletedAt);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(planPath)).StatusCode);
+        Assert.Equal(deletedAt, (await db.TreatmentPlans.AsNoTracking().SingleAsync(p => p.Id == plan)).DeletedAt);
+        Assert.Equal(1, await EventsAsync(ChangeKind.Deleted));
+        var after = await client.GetOk($"/api/households/{household}/workspace");
+        Assert.Empty(after.GetProperty("plans").EnumerateArray());
+
+        // A deleted plan takes no edit.
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(planPath, body)).StatusCode);
+
+        // A plan the household never had — a create refused before the edit or the delete
+        // went out — is a plain 404, never a 204 that would hide the loss.
+        var unknown = $"/api/households/{household}/plans/{Guid.NewGuid()}";
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(unknown, body)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync(unknown)).StatusCode);
+    }
+
+    /// <summary>
+    /// An edit may only point a plan at this household's own person and medicine, as a
+    /// create may. Another household's ids are refused, and the plan is untouched. Its own
+    /// medicine still edits after being archived.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task A_plan_edit_cannot_point_at_another_households_person_or_medicine()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+        var (person, definition) = await SyntheticHouseholdAsync(client, household);
+        var plan = await PlanAsync(client, household, person, definition);
+        var planPath = $"/api/households/{household}/plans/{plan}";
+
+        var (otherClient, otherHousehold) = await harness.NewHouseholdAsync();
+        var (otherPerson, otherDefinition) = await SyntheticHouseholdAsync(otherClient, otherHousehold);
+
+        object Edit(Guid personId, Guid definitionId, long doseNumerator) => new
+        {
+            personId,
+            medicationDefinitionId = definitionId,
+            doseNumerator,
+            doseDenominator = 1,
+            timeZoneId = "UTC",
+            kind = "Scheduled",
+            pattern = "Daily",
+            localTime = "08:00:00",
+            effectiveFrom = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd"),
+        };
+
+        var foreignPerson = await client.PutAsJsonAsync(planPath, Edit(otherPerson, definition, 2));
+        Assert.Equal(HttpStatusCode.BadRequest, foreignPerson.StatusCode);
+        var foreignMedicine = await client.PutAsJsonAsync(planPath, Edit(person, otherDefinition, 2));
+        Assert.Equal(HttpStatusCode.BadRequest, foreignMedicine.StatusCode);
+
+        await using var db = harness.NewDbContext();
+        var stored = await db.TreatmentPlans.AsNoTracking().SingleAsync(p => p.Id == plan);
+        Assert.Equal(person, stored.PersonId);
+        Assert.Equal(definition, stored.MedicationDefinitionId);
+        Assert.Equal(1, await db.TreatmentPlanVersions.AsNoTracking().CountAsync(v => v.TreatmentPlanId == plan));
+
+        // Archived, the plan's own medicine still takes an edit: no new pointer at anything.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.DeleteAsync($"/api/households/{household}/medication-definitions/{definition}")).StatusCode);
+        var edited = await client.PutAsJsonAsync(planPath, Edit(person, definition, 3));
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
     }
 
     private static void AssertEveryFieldPresent(JsonElement row, string[] fields)

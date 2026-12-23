@@ -159,9 +159,48 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
   - **Tests.** `MobileContractTests` pins the replays and that a definition sent back
     whole from the workspace changes nothing.
   - Not yet seen on a device.
-- **Still web-only:** editing a plan's dose and schedule (a version appended by
-  command), correcting a count or a dose's stock source, and deleting a plan. Next:
-  plan editing, then plan deletion.
+- **Sprint 8, part 10, 2026-12-23:** a plan's dose and schedule can be edited on the
+  phone, and a plan made by mistake deleted, through the outbox.
+  - **The edit sheet** shows the add sheet's schedule, timing, meal and date cards (now a
+    shared `PlanFields`), seeded from the current version; the dose as exact text, so
+    1/2 goes back as 1/2. The person and medicine are shown, not offered: the phone does
+    not reassign a plan. The start defaults to today (or the version's later start), as
+    on the web, and may not be cleared: a version with no start would govern every past
+    day. A start before the current version's is refused, as the server does.
+  - **Schema v10** caches the minimum gap and the instructions, which the server's PUT
+    would drop if omitted, and sends them back exactly as cached. Both may be null, so
+    `details_cached` says whether they are on the phone; a row not refreshed since the
+    upgrade cannot be edited until the next sync.
+  - **On the phone** an edit appends a version as a restart does: the old one goes to
+    the history, the new one waits under `pending:<plan>:<n>` (one id per version, so two
+    queued appends both remind in their own span), the pause rides forward, and the
+    scheduled due rows from the new start that nothing recorded are dropped; the
+    as-needed row stays, since the server takes an as-needed dose against an older
+    version and Today offers the dose only through that row. An edit that equals the
+    cached version is skipped, so re-applying it after a refresh stacks nothing.
+  - **A Save that changes nothing but the start queues nothing.** The start defaults to
+    today, so an untouched form for a plan that started earlier differs from the cached
+    version in the start alone, and the server, which counts the start, would append a
+    version from today: today's doses would hide until the sync, then a dose already
+    recorded under the old version would show as due again. Only a body identical to
+    the latest version, start included, is a no-op on the server.
+  - **The exact time and a part of the day:** the phone, like the web, sends a time
+    only when no part of the day is chosen, so editing a plan made through the API with
+    both keeps the part of the day and drops the time. `MobileContractTests` pins it.
+  - **Delete** asks first, in the web dialog's words, on every card, current and past.
+    It drops the plan, its history and its due rows locally; recorded doses stay.
+  - **On the server**, a plan save that changes nothing appends no version and writes no
+    event, and deleting a deleted plan is a 204 with no event; an unknown plan is still
+    a 404. An edit may now point only at this household's person and medicine (archived
+    ones allowed), as a create may: the PUT did not check before.
+  - **Deploy the server first:** a phone build against the old server appends a
+    duplicate version on a replayed edit and shows a replayed delete as refused.
+  - **Tests.** `MobileContractTests` pins both replays, the hidden details surviving a
+    body sent back whole from the workspace, and the household check.
+  - Open for the owner: an edit sends the device's zone, as the web sends the viewer's;
+    every-N-days and every-N-months re-anchor on the edit's start (web parity).
+  - Not yet seen on a device.
+- **Still web-only:** correcting a count or a dose's stock source.
 
 ## Known gap, closed (PR #68)
 

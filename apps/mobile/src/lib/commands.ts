@@ -8,6 +8,7 @@ import type {
   RecurrencePattern,
   RetirePackageRequest,
   SetPlanPausedRequest,
+  UpdateMedicationRequest,
   UpdatePackageRequest,
 } from './api';
 import type { MessageKey, Translate } from './i18n';
@@ -36,7 +37,13 @@ export type CommandKind =
   | 'loan.return'
   | 'inventory.count'
   | 'person.create'
+  | 'person.update'
+  | 'person.archive'
+  | 'person.restore'
   | 'medication.create'
+  | 'medication.update'
+  | 'medication.archive'
+  | 'medication.restore'
   | 'plan.create';
 
 export type CommandPayload =
@@ -55,7 +62,13 @@ export type CommandPayload =
   | { kind: 'loan.return'; body: { packageId: string } }
   | { kind: 'inventory.count'; body: CountRequest }
   | { kind: 'person.create'; body: CreatePersonRequest }
+  | { kind: 'person.update'; body: { name: string } }
+  | { kind: 'person.archive'; body: Record<string, never> }
+  | { kind: 'person.restore'; body: Record<string, never> }
   | { kind: 'medication.create'; body: CreateMedicationRequest }
+  | { kind: 'medication.update'; body: UpdateMedicationRequest }
+  | { kind: 'medication.archive'; body: Record<string, never> }
+  | { kind: 'medication.restore'; body: Record<string, never> }
   | { kind: 'plan.create'; body: CreatePlanRequest };
 
 /** The kinds whose target is a box, for the queue's joins and the Stock screen's badges. */
@@ -114,6 +127,19 @@ export function describeCommand(kind: string, payload: unknown, t: Translate): s
       return `${t('addPerson')}: ${String(body.name ?? '')}`;
     case 'medication.create':
       return `${t('addMedication')}: ${String(body.name ?? '')}`;
+    // The edits and archives name their target through the queue row's joins.
+    case 'person.update':
+      return `${t('rename')}: ${String(body.name ?? '')}`;
+    case 'person.archive':
+      return t('archivePerson');
+    case 'person.restore':
+      return t('restorePerson');
+    case 'medication.update':
+      return t('editMedication');
+    case 'medication.archive':
+      return t('archiveMedication');
+    case 'medication.restore':
+      return t('restoreMedication');
     case 'plan.create':
       return `${t('addPlan')} · ${describeSchedule(planShapeOf(body), t)}`;
     default:
@@ -474,6 +500,135 @@ export function buildMedication(form: MedicationForm): MedicationOutcome {
       coverage: form.coverage,
     },
   };
+}
+
+/**
+ * An exact amount as a person would type it back: `20`, `1/2`, `1 2/5`. The edit sheet
+ * seeds its fields with this rather than with {@link formatQuantity}, whose `½` and
+ * `12/5` (for 7/5) {@link parseQuantity} cannot read back as the same amount.
+ */
+export function quantityInputText(value: Quantity): string {
+  const { numerator, denominator } = value;
+  if (denominator === 1) {
+    return String(numerator);
+  }
+
+  const sign = numerator < 0 ? '-' : '';
+  const magnitude = Math.abs(numerator);
+  const whole = Math.floor(magnitude / denominator);
+  const remainder = magnitude % denominator;
+
+  return whole === 0 ? `${sign}${remainder}/${denominator}` : `${sign}${whole} ${remainder}/${denominator}`;
+}
+
+/**
+ * A medicine as the phone cached it, every detail the server's PUT replaces. `form` is
+ * null on a row cached before schema v9 and not refreshed since: the server never stores
+ * a medicine without one, so the details are not on the phone yet and nothing may be
+ * sent back in their place.
+ */
+export type MedicationDetails = {
+  id: string;
+  name: string;
+  form: string | null;
+  unit: string;
+  strength: string | null;
+  brand: string | null;
+  manufacturer: string | null;
+  activeIngredients: string[];
+  defaultCapacity: Quantity | null;
+  category: string | null;
+  tags: string[];
+  notes: string | null;
+  cautionDoNotTakeWith: string | null;
+  cautionFoodsToAvoid: string | null;
+  cautionThingsToDo: string | null;
+  cautionThingsToAvoid: string | null;
+  cautionWarning: string | null;
+  coverage: string | null;
+  doNotTakeWithTags: string[];
+  /** False until the first sync after the upgrade brings the details. */
+  detailsCached: boolean;
+};
+
+export type MedicationUpdateOutcome =
+  | { ok: true; body: UpdateMedicationRequest }
+  | { ok: false; error: MessageKey };
+
+/**
+ * The edit sheet as the server's whole-definition PUT: the shown fields by the add
+ * sheet's rules and limits, every other detail exactly as cached, never blanked.
+ *
+ * The unit stays as cached while the form does; a new form sends none, so the server
+ * derives it as it does for the web. Unlike the web, the phone sends the unit and the
+ * manufacturer back rather than resetting them.
+ */
+export function buildMedicationUpdate(cached: MedicationDetails, form: MedicationForm): MedicationUpdateOutcome {
+  if (!cached.detailsCached || cached.form === null) {
+    return { ok: false, error: 'medicationDetailsNotSynced' };
+  }
+
+  const shown = buildMedication(form);
+  if (!shown.ok) {
+    return shown;
+  }
+
+  const typed =
+    shown.body.defaultPackageCapacityNumerator == null
+      ? null
+      : { numerator: shown.body.defaultPackageCapacityNumerator, denominator: shown.body.defaultPackageCapacityDenominator ?? 1 };
+  // An untouched box size goes back as the very pair the server sent.
+  const capacity =
+    typed && cached.defaultCapacity && compareQuantities(typed, cached.defaultCapacity) === 0 ? cached.defaultCapacity : typed;
+
+  return {
+    ok: true,
+    body: {
+      name: shown.body.name,
+      form: shown.body.form,
+      unit: shown.body.form === cached.form ? cached.unit : null,
+      strength: shown.body.strength ?? null,
+      brand: cached.brand,
+      manufacturer: cached.manufacturer,
+      activeIngredients: [...cached.activeIngredients],
+      defaultPackageCapacityNumerator: capacity?.numerator ?? null,
+      defaultPackageCapacityDenominator: capacity?.denominator ?? null,
+      category: cached.category,
+      tags: [...cached.tags],
+      notes: cached.notes,
+      cautionDoNotTakeWith: cached.cautionDoNotTakeWith,
+      cautionFoodsToAvoid: cached.cautionFoodsToAvoid,
+      cautionThingsToDo: cached.cautionThingsToDo,
+      cautionThingsToAvoid: cached.cautionThingsToAvoid,
+      cautionWarning: cached.cautionWarning,
+      coverage: shown.body.coverage ?? 'Unspecified',
+      doNotTakeWithTags: [...cached.doNotTakeWithTags],
+    },
+  };
+}
+
+/**
+ * What archiving keeps and what it pauses, in the web dialog's words and order, as one
+ * text for the phone's confirmation. `standingPlans` counts the plans not already paused.
+ */
+export function archiveMessage(kind: 'person' | 'medication', standingPlans: number, t: Translate): string {
+  const parts =
+    kind === 'person'
+      ? [
+          t('archivePersonKeeps'),
+          standingPlans > 0
+            ? `${t('archivePersonPausesPlansBefore')} ${standingPlans} ${t('archivePersonPausesPlansAfter')}`
+            : t('archivePersonNoPlans'),
+        ]
+      : [
+          t('archiveKeeps'),
+          standingPlans > 0
+            ? `${t('archiveStopsPlansBefore')} ${standingPlans} ${t('archiveStopsPlansAfter')}`
+            : t('archiveNoPlans'),
+          t('archiveReversible'),
+        ];
+
+  return parts.join('\n\n');
 }
 
 /** The web's schedule choices: the five patterns, and "as needed" standing in for a kind. */

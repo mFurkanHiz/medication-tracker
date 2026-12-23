@@ -285,7 +285,14 @@ function PlanCard({
 
       {status !== 'ended' ? (
         <View style={styles.badges}>
-          {onTogglePause ? (
+          {/* Archiving the medicine or the person pauses the plan and Today hides both, so
+              resuming while either is archived would change nothing a person can see. The
+              web's rule: say what has to happen first instead. */}
+          {row.medicationArchived || row.personArchived ? (
+            <Text style={styles.archivedHint}>
+              {t(row.medicationArchived ? 'planMedicationArchived' : 'planPersonArchived')}
+            </Text>
+          ) : onTogglePause ? (
             <Button tone="secondary" label={t(row.isPaused ? 'resumePlan' : 'pausePlan')} onPress={onTogglePause} />
           ) : null}
           {onEnd ? <Button tone="danger" label={t('endPlan')} onPress={onEnd} /> : null}
@@ -309,4 +316,5 @@ const styles = StyleSheet.create({
   schedule: { fontSize: 15, fontWeight: '700', color: palette.accentInk },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   ended: { opacity: 0.7 },
+  archivedHint: { alignSelf: 'center', flexShrink: 1, color: palette.inkMuted, fontSize: 14, lineHeight: 20 },
 });

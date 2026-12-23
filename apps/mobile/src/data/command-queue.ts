@@ -52,7 +52,7 @@ export async function listCommands(db: SQLiteDatabase, which: 'queued' | 'reject
        LEFT JOIN medications m ON m.id = c.medication_id
        LEFT JOIN plans pl      ON pl.id = c.target_id AND c.kind LIKE 'plan.%'
        LEFT JOIN people pp     ON pp.id = pl.person_id
-       LEFT JOIN people pc     ON pc.id = c.target_id AND c.kind = 'person.create'
+       LEFT JOIN people pc     ON pc.id = c.target_id AND c.kind LIKE 'person.%'
        LEFT JOIN packages pk   ON (pk.id = c.target_id AND c.kind LIKE 'package.%')
                                OR (pk.active_loan_id = c.target_id AND c.kind = 'loan.return')
       WHERE c.rejected_at IS ${which === 'queued' ? '' : 'NOT '}NULL
@@ -423,11 +423,13 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
     case 'medication.create': {
       const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
       const count = (value: unknown) => (typeof value === 'number' ? value : null);
+      // The form too: the server keeps nothing else for a phone's create, so the
+      // provisional row is complete and can be edited before it has synced.
       await db.runAsync(
         `INSERT OR IGNORE INTO medications (
            id, name, strength, unit, is_archived, total_numerator, total_denominator, package_count, coverage,
-           default_capacity_numerator, default_capacity_denominator
-         ) VALUES (?, ?, ?, ?, 0, 0, 1, 0, ?, ?, ?)`,
+           default_capacity_numerator, default_capacity_denominator, form
+         ) VALUES (?, ?, ?, ?, 0, 0, 1, 0, ?, ?, ?, ?)`,
         command.targetId,
         String(body.name ?? ''),
         text(body.strength),
@@ -435,7 +437,85 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
         text(body.coverage),
         count(body.defaultPackageCapacityNumerator),
         count(body.defaultPackageCapacityDenominator),
+        text(body.form),
       );
+      return;
+    }
+
+    // The edits and archives. Each is a plain overwrite, so applying it again after a
+    // refresh lands on the same row.
+    case 'person.update': {
+      await db.runAsync('UPDATE people SET name = ? WHERE id = ?', String(body.name ?? ''), command.targetId);
+      return;
+    }
+
+    case 'person.archive': {
+      // The server's cascade: every plan of theirs is paused, ended ones included, and
+      // nothing is deleted. A paused plan owes no doses, as with a pause.
+      await db.runAsync('UPDATE people SET is_archived = 1 WHERE id = ?', command.targetId);
+      await db.runAsync('UPDATE plans SET is_paused = 1 WHERE person_id = ?', command.targetId);
+      await db.runAsync(
+        'DELETE FROM due_doses WHERE plan_id IN (SELECT id FROM plans WHERE person_id = ?)',
+        command.targetId,
+      );
+      return;
+    }
+
+    case 'person.restore': {
+      // Their plans stay paused, as on the server: each is resumed on its own.
+      await db.runAsync('UPDATE people SET is_archived = 0 WHERE id = ?', command.targetId);
+      return;
+    }
+
+    case 'medication.update': {
+      const text = (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value : null);
+      const count = (value: unknown) => (typeof value === 'number' ? value : null);
+      const list = (value: unknown) => JSON.stringify(Array.isArray(value) ? value : []);
+      const form = text(body.form);
+      await db.runAsync(
+        `UPDATE medications SET name = ?, strength = ?, unit = ?, form = ?, coverage = ?,
+                                default_capacity_numerator = ?, default_capacity_denominator = ?,
+                                brand = ?, manufacturer = ?, active_ingredients = ?, category = ?, tags = ?, notes = ?,
+                                caution_do_not_take_with = ?, caution_foods_to_avoid = ?, caution_things_to_do = ?,
+                                caution_things_to_avoid = ?, caution_warning = ?, do_not_take_with_tags = ?
+          WHERE id = ?`,
+        String(body.name ?? ''),
+        text(body.strength),
+        text(body.unit) ?? defaultUnitFor(form ?? ''),
+        form,
+        text(body.coverage),
+        count(body.defaultPackageCapacityNumerator),
+        count(body.defaultPackageCapacityNumerator) === null ? null : count(body.defaultPackageCapacityDenominator) ?? 1,
+        text(body.brand),
+        text(body.manufacturer),
+        list(body.activeIngredients),
+        text(body.category),
+        list(body.tags),
+        text(body.notes),
+        text(body.cautionDoNotTakeWith),
+        text(body.cautionFoodsToAvoid),
+        text(body.cautionThingsToDo),
+        text(body.cautionThingsToAvoid),
+        text(body.cautionWarning),
+        list(body.doNotTakeWithTags),
+        command.targetId,
+      );
+      return;
+    }
+
+    case 'medication.archive': {
+      // As for a person: the plans for this medicine are paused, ended ones included.
+      await db.runAsync('UPDATE medications SET is_archived = 1 WHERE id = ?', command.targetId);
+      await db.runAsync('UPDATE plans SET is_paused = 1 WHERE medication_id = ?', command.targetId);
+      await db.runAsync(
+        'DELETE FROM due_doses WHERE plan_id IN (SELECT id FROM plans WHERE medication_id = ?)',
+        command.targetId,
+      );
+      return;
+    }
+
+    case 'medication.restore': {
+      await db.runAsync('UPDATE medications SET is_archived = 0 WHERE id = ?', command.targetId);
       return;
     }
 

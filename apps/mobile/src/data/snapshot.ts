@@ -9,6 +9,7 @@ import {
   type WorkspaceResponse,
 } from '../lib/api';
 import { ZERO, addQuantities, compareQuantities, formatQuantity, subtractQuantity, type Quantity } from '../lib/quantity';
+import type { MedicationDetails } from '../lib/commands';
 import type { PlanShape } from '../lib/plans';
 import type { ReminderPlan } from '../notifications/reminders';
 import { governedVersions } from '../notifications/schedule';
@@ -119,11 +120,16 @@ async function writePeople(db: SQLiteDatabase, workspace: WorkspaceResponse): Pr
 
 async function writeMedications(db: SQLiteDatabase, workspace: WorkspaceResponse): Promise<void> {
   for (const medication of workspace.medications) {
+    // Every detail the server's PUT replaces, so the edit sheet can send back what it
+    // does not show. An older server sends no form, and the row stays unsynced for editing.
     await db.runAsync(
       `INSERT INTO medications (
          id, name, strength, unit, is_archived, total_numerator, total_denominator, package_count, coverage,
-         default_capacity_numerator, default_capacity_denominator
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         default_capacity_numerator, default_capacity_denominator,
+         form, brand, manufacturer, active_ingredients, category, tags, notes,
+         caution_do_not_take_with, caution_foods_to_avoid, caution_things_to_do, caution_things_to_avoid,
+         caution_warning, do_not_take_with_tags
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       medication.id,
       medication.name,
       medication.strength,
@@ -135,6 +141,19 @@ async function writeMedications(db: SQLiteDatabase, workspace: WorkspaceResponse
       medication.coverage ?? null,
       medication.defaultPackageCapacity?.numerator ?? null,
       medication.defaultPackageCapacity?.denominator ?? null,
+      medication.form ?? null,
+      medication.brand ?? null,
+      medication.manufacturer ?? null,
+      JSON.stringify(medication.activeIngredients ?? []),
+      medication.category ?? null,
+      JSON.stringify(medication.tags ?? []),
+      medication.notes ?? null,
+      medication.cautions?.doNotTakeWith ?? null,
+      medication.cautions?.foodsToAvoid ?? null,
+      medication.cautions?.thingsToDo ?? null,
+      medication.cautions?.thingsToAvoid ?? null,
+      medication.cautions?.warning ?? null,
+      JSON.stringify(medication.doNotTakeWithTags ?? []),
     );
 
     for (const entry of medication.packages) {
@@ -664,6 +683,8 @@ export type StockPackage = {
 
 export type StockRow = MedicationStock & {
   coverage: string | null;
+  /** The plans not already paused, which archiving the medicine would pause. */
+  standingPlanCount: number;
   /** The catalogue's usual box size, offered when stock is added; null when never set. */
   defaultCapacity: Quantity | null;
   /** What is not inside any sealed or opened box: the total less those boxes. */
@@ -688,17 +709,19 @@ export async function readStockWithPackages(db: SQLiteDatabase): Promise<StockRo
     coverage: string | null;
     defaultCapacityNumerator: number | null;
     defaultCapacityDenominator: number | null;
+    standingPlanCount: number;
   }>(
-    `SELECT id, name, strength, unit,
-            total_numerator AS totalNumerator,
-            total_denominator AS totalDenominator,
-            package_count AS packageCount,
-            coverage,
-            default_capacity_numerator AS defaultCapacityNumerator,
-            default_capacity_denominator AS defaultCapacityDenominator
-       FROM medications
-      WHERE is_archived = 0
-      ORDER BY name`,
+    `SELECT m.id, m.name, m.strength, m.unit,
+            m.total_numerator AS totalNumerator,
+            m.total_denominator AS totalDenominator,
+            m.package_count AS packageCount,
+            m.coverage,
+            m.default_capacity_numerator AS defaultCapacityNumerator,
+            m.default_capacity_denominator AS defaultCapacityDenominator,
+            (SELECT count(*) FROM plans pl WHERE pl.medication_id = m.id AND pl.is_paused = 0) AS standingPlanCount
+       FROM medications m
+      WHERE m.is_archived = 0
+      ORDER BY m.name`,
   );
 
   const packages = await db.getAllAsync<{
@@ -788,6 +811,7 @@ export async function readStockWithPackages(db: SQLiteDatabase): Promise<StockRo
       total,
       packageCount: medication.packageCount,
       coverage: medication.coverage,
+      standingPlanCount: medication.standingPlanCount,
       defaultCapacity:
         medication.defaultCapacityNumerator !== null && medication.defaultCapacityDenominator !== null
           ? { numerator: medication.defaultCapacityNumerator, denominator: medication.defaultCapacityDenominator }
@@ -796,6 +820,100 @@ export async function readStockWithPackages(db: SQLiteDatabase): Promise<StockRo
       packages: boxes,
     };
   });
+}
+
+export type ArchivedMedication = { id: string; name: string; strength: string | null };
+
+/** The archived medicines, for the Stock screen's group that restores them. */
+export async function readArchivedMedications(db: SQLiteDatabase): Promise<ArchivedMedication[]> {
+  return db.getAllAsync<ArchivedMedication>(
+    'SELECT id, name, strength FROM medications WHERE is_archived = 1 ORDER BY name',
+  );
+}
+
+/** A list column as cached: a JSON array of text, or empty when it cannot be read. */
+function parseTextList(value: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * One medicine's whole definition as cached, for the edit sheet; null when it is not on
+ * the phone. `detailsCached` is false until a sync since schema v9 has brought the
+ * details, and the sheet then refuses to send anything back in their place.
+ */
+export async function readMedicationDetails(db: SQLiteDatabase, id: string): Promise<MedicationDetails | null> {
+  const row = await db.getFirstAsync<{
+    id: string;
+    name: string;
+    form: string | null;
+    unit: string;
+    strength: string | null;
+    brand: string | null;
+    manufacturer: string | null;
+    activeIngredients: string | null;
+    defaultCapacityNumerator: number | null;
+    defaultCapacityDenominator: number | null;
+    category: string | null;
+    tags: string | null;
+    notes: string | null;
+    cautionDoNotTakeWith: string | null;
+    cautionFoodsToAvoid: string | null;
+    cautionThingsToDo: string | null;
+    cautionThingsToAvoid: string | null;
+    cautionWarning: string | null;
+    coverage: string | null;
+    doNotTakeWithTags: string | null;
+  }>(
+    `SELECT id, name, form, unit, strength, brand, manufacturer,
+            active_ingredients AS activeIngredients,
+            default_capacity_numerator AS defaultCapacityNumerator,
+            default_capacity_denominator AS defaultCapacityDenominator,
+            category, tags, notes,
+            caution_do_not_take_with AS cautionDoNotTakeWith,
+            caution_foods_to_avoid AS cautionFoodsToAvoid,
+            caution_things_to_do AS cautionThingsToDo,
+            caution_things_to_avoid AS cautionThingsToAvoid,
+            caution_warning AS cautionWarning,
+            coverage,
+            do_not_take_with_tags AS doNotTakeWithTags
+       FROM medications WHERE id = ?`,
+    id,
+  );
+
+  if (!row) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    name: row.name,
+    form: row.form,
+    unit: row.unit,
+    strength: row.strength,
+    brand: row.brand,
+    manufacturer: row.manufacturer,
+    activeIngredients: parseTextList(row.activeIngredients),
+    defaultCapacity:
+      row.defaultCapacityNumerator !== null && row.defaultCapacityDenominator !== null
+        ? { numerator: row.defaultCapacityNumerator, denominator: row.defaultCapacityDenominator }
+        : null,
+    category: row.category,
+    tags: parseTextList(row.tags),
+    notes: row.notes,
+    cautionDoNotTakeWith: row.cautionDoNotTakeWith,
+    cautionFoodsToAvoid: row.cautionFoodsToAvoid,
+    cautionThingsToDo: row.cautionThingsToDo,
+    cautionThingsToAvoid: row.cautionThingsToAvoid,
+    cautionWarning: row.cautionWarning,
+    coverage: row.coverage,
+    doNotTakeWithTags: parseTextList(row.doNotTakeWithTags),
+    detailsCached: row.form !== null,
+  };
 }
 
 export type PlanRow = PlanShape & {
@@ -809,6 +927,9 @@ export type PlanRow = PlanShape & {
   dose: Quantity;
   timeZoneId: string;
   mealRelation: string | null;
+  /** Archived on the server or queued so here: resuming waits until it is restored, as on the web. */
+  personArchived: boolean;
+  medicationArchived: boolean;
 };
 
 /** Every cached plan with the names the screen shows, people in alphabetical order. */
@@ -836,6 +957,8 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
     dayPeriod: string | null;
     mealRelation: string | null;
     isPaused: number;
+    personArchived: number;
+    medicationArchived: number;
   }>(
     `SELECT pl.id, pl.version_id AS versionId,
             pl.person_id AS personId, pl.medication_id AS medicationId,
@@ -847,7 +970,9 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
             pl.effective_from AS effectiveFrom, pl.effective_to AS effectiveTo,
             pl.local_time AS localTime, pl.time_zone_id AS timeZoneId,
             pl.day_period AS dayPeriod, pl.meal_relation AS mealRelation,
-            pl.is_paused AS isPaused
+            pl.is_paused AS isPaused,
+            coalesce(p.is_archived, 0) AS personArchived,
+            coalesce(m.is_archived, 0) AS medicationArchived
        FROM plans pl
        LEFT JOIN people p      ON p.id = pl.person_id
        LEFT JOIN medications m ON m.id = pl.medication_id
@@ -876,6 +1001,8 @@ export async function readPlans(db: SQLiteDatabase): Promise<PlanRow[]> {
     dayPeriod: row.dayPeriod,
     mealRelation: row.mealRelation,
     isPaused: row.isPaused === 1,
+    personArchived: row.personArchived === 1,
+    medicationArchived: row.medicationArchived === 1,
   }));
 }
 

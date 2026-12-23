@@ -382,6 +382,31 @@ export const tr = {
   planNeedsPersonAndMedication: 'Önce bir kişi ve bir ilaç gerekir.',
   pendingPlanHint: 'Bugün listesi sunucudan gelir; bu plan eşitlendikten sonra orada görünür. Hatırlatıcılar telefonda hemen kurulur.',
 
+  // Düzenleme, arşivleme, geri getirme: kişi ve ilaç. Sözcükler webden.
+  rename: 'Adı değiştir',
+  archivePerson: 'Kişiyi arşivle',
+  archivePersonKeeps:
+    'Geçmiş kayıtların hiçbiri silinmez. Kişi listelerden kalkar ve Bugün ekranında dozu çıkmaz.',
+  archivePersonPausesPlansBefore: 'Bu kişinin',
+  archivePersonPausesPlansAfter:
+    'kullanım planına ara verilir. Planlar silinmez: kişiyi geri getirdikten sonra devam ettirebilirsiniz.',
+  archivePersonNoPlans: 'Bu kişi için duran bir kullanım planı yok.',
+  restorePerson: 'Geri getir',
+  editMedication: 'İlaç tanımını düzenle',
+  archiveMedication: 'İlacı arşivle',
+  archiveKeeps:
+    'Stok, kutular ve geçmiş kayıtların hiçbiri silinmez. İlaç listeden kalkar, Bugün ekranında doz çıkmaz ve sayımda görünmez.',
+  archiveStopsPlansBefore: 'Bu ilaç için duran',
+  archiveStopsPlansAfter:
+    'kullanım planına ara verilir. Planlar silinmez: ilacı geri getirdikten sonra kaldıkları yerden devam ettirebilirsiniz.',
+  archiveNoPlans: 'Bu ilaç için duran bir kullanım planı yok.',
+  archiveReversible: 'İlacın kendisi, stoğuyla birlikte, aşağıdaki “Arşivlendi” bölümünden geri getirilebilir.',
+  restoreMedication: 'Arşivden çıkar',
+  planMedicationArchived: 'Devam ettirmek için önce ilacı arşivden geri getirin.',
+  planPersonArchived: 'Devam ettirmek için önce kişiyi arşivden geri getirin.',
+  // Webde karşılığı yok: telefon, ayrıntıları gelmemiş bir ilacı boş alanlarla göndermez.
+  medicationDetailsNotSynced: 'Bu ilacın ayrıntıları henüz telefona gelmedi. Düzenlemeden önce eşitleyin.',
+
   // Generic
   loading: 'Yükleniyor…',
   retry: 'Tekrar dene',
@@ -764,6 +789,31 @@ export const en: Record<MessageKey, string> = {
   endBeforeStart: 'The end cannot be before the start.',
   planNeedsPersonAndMedication: 'A person and a medication are needed first.',
   pendingPlanHint: 'The Today list comes from the server; this plan appears there once synced. Reminders are set on the phone right away.',
+
+  // Editing, archiving, restoring: a person and a medicine. The web's words.
+  rename: 'Rename',
+  archivePerson: 'Archive person',
+  archivePersonKeeps:
+    'No history is deleted. They leave the lists and their doses stop appearing on Today.',
+  archivePersonPausesPlansBefore: 'This pauses their',
+  archivePersonPausesPlansAfter:
+    'standing plan(s). Nothing is deleted: once you restore them you can pick the plans up again.',
+  archivePersonNoPlans: 'There is no standing plan for this person.',
+  restorePerson: 'Restore',
+  editMedication: 'Edit medication',
+  archiveMedication: 'Archive medication',
+  archiveKeeps:
+    'No stock, package or history is deleted. The medication leaves the list, stops producing doses on Today, and is excluded from counting.',
+  archiveStopsPlansBefore: 'Archiving pauses',
+  archiveStopsPlansAfter:
+    'standing plan(s) for this medication. Nothing is deleted: once you restore the medication you can pick them up where they left off.',
+  archiveNoPlans: 'There is no standing plan for this medication.',
+  archiveReversible: 'The medication itself, with its stock, can be restored from the “Archived” section below.',
+  restoreMedication: 'Restore medication',
+  planMedicationArchived: 'Restore the medication from the archive before resuming.',
+  planPersonArchived: 'Restore the person from the archive before resuming.',
+  // No web twin: the phone never sends a medicine back whose details it has not received.
+  medicationDetailsNotSynced: "This medication's details have not reached the phone yet. Sync before editing.",
 
   loading: 'Loading…',
   retry: 'Try again',

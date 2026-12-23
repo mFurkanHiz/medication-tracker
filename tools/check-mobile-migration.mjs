@@ -29,9 +29,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+// fileURLToPath, not URL.pathname: on Windows the pathname is `/C:/...`.
+const REPO = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const SOURCE = `${REPO}/apps/mobile/src/data/database.ts`;
 
 /**
@@ -79,6 +80,14 @@ const ADDED_IN = {
   6: { medications: ['default_capacity_numerator INTEGER', 'default_capacity_denominator INTEGER CHECK(default_capacity_denominator IS NULL OR default_capacity_denominator > 0)'] },
   7: { packages: ['owner_person_id TEXT', 'active_loan_id TEXT', 'acquired_on TEXT', 'lot_number TEXT', 'barcode TEXT', 'source TEXT', 'storage_location TEXT', 'note TEXT'] },
   8: { plans: ['version_number INTEGER NOT NULL DEFAULT 1'] },
+  9: {
+    medications: [
+      'form TEXT', 'brand TEXT', 'manufacturer TEXT', "active_ingredients TEXT NOT NULL DEFAULT '[]'", 'category TEXT',
+      "tags TEXT NOT NULL DEFAULT '[]'", 'notes TEXT', 'caution_do_not_take_with TEXT', 'caution_foods_to_avoid TEXT',
+      'caution_things_to_do TEXT', 'caution_things_to_avoid TEXT', 'caution_warning TEXT',
+      "do_not_take_with_tags TEXT NOT NULL DEFAULT '[]'",
+    ],
+  },
 };
 
 /** Whole tables a step migration created, by the version it upgrades TO. Frozen too. */
@@ -338,6 +347,14 @@ try {
     const medication = db.prepare('SELECT * FROM medications WHERE id = ?').get('medication-1');
     check('keeps the medication and leaves its coverage empty',
       medication !== undefined && medication?.coverage === null);
+
+    // A medicine cached before its details were has no form until the next sync, which
+    // is what stops the edit sheet sending blanks over cautions it never received. Its
+    // lists read as empty rather than as a null the reader would have to special-case.
+    check('leaves the medication unsynced for editing, with empty lists',
+      medication?.form === null && medication?.active_ingredients === '[]' && medication?.tags === '[]'
+      && medication?.do_not_take_with_tags === '[]' && medication?.caution_warning === null,
+      `form was ${medication?.form}`);
 
     // --------------------------------------------------------------- idempotent ----
     await migrateDatabase(adapt(db));

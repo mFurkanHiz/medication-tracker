@@ -140,6 +140,14 @@ public static class HouseholdEndpoints
                 return Results.NotFound();
             }
 
+            // Archiving somebody already archived is a replay — a phone resending the
+            // decision it queued offline — and a no-op: the date they were put away stays
+            // the date they were put away, and a plan resumed since is not paused again.
+            if (person.IsArchived)
+            {
+                return Results.NoContent();
+            }
+
             // Archive rather than delete: packages, plans and administrations still
             // point at this person and their history must stay readable.
             var now = DateTimeOffset.UtcNow;

@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Net;
 using System.Text.Json;
+using MedicationTracker.Api.Modules.Audit;
+using Microsoft.EntityFrameworkCore;
 
 namespace MedicationTracker.Api.Tests;
 
@@ -91,6 +93,9 @@ public sealed class MobileContractTests
 
         // Read since mobile schema v6, to offer the box size when stock is added.
         "defaultPackageCapacity",
+
+        // Read since mobile schema v9: the edit sheet sends every detail back whole.
+        "form", "brand", "manufacturer", "activeIngredients", "category", "tags", "doNotTakeWithTags",
     ];
 
     /// <summary>Every field the phone's cached box row needs (mobile schema v4).</summary>
@@ -752,6 +757,195 @@ public sealed class MobileContractTests
         var today = await client.GetOk($"/api/households/{household}/today");
         var due = today.GetProperty("due").EnumerateArray().Single();
         Assert.Equal(versions[0].GetProperty("versionId").GetGuid(), due.GetProperty("planVersionId").GetGuid());
+    }
+
+    /// <summary>
+    /// The person and medicine decisions the phone queues answer a replay as the decision
+    /// already taken: renaming twice is one name, archiving twice keeps the first archive
+    /// date and pauses the plan once, restoring twice is one restore, and the same edit
+    /// sent twice is one change in the audit trail. A row the server does not have is a
+    /// 404, which the phone reads as <c>not_found</c>.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task The_archive_and_edit_decisions_the_phone_queues_can_be_replayed()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+        var (person, definition) = await SyntheticHouseholdAsync(client, household);
+        var plan = await PlanAsync(client, household, person, definition);
+        var personPath = $"/api/households/{household}/people/{person}";
+        var definitionPath = $"/api/households/{household}/medication-definitions/{definition}";
+        await using var db = harness.NewDbContext();
+
+        Task<int> PlanEventsAsync(ChangeKind kind) => db.TreatmentPlanChangeEvents.AsNoTracking()
+            .CountAsync(e => e.TreatmentPlanId == plan && e.Kind == kind);
+        Task<int> DefinitionEventsAsync(ChangeKind kind) => db.MedicationDefinitionChangeEvents.AsNoTracking()
+            .CountAsync(e => e.MedicationDefinitionId == definition && e.Kind == kind);
+        async Task<DateTimeOffset?> PersonArchivedAtAsync() =>
+            (await db.People.AsNoTracking().SingleAsync(p => p.Id == person)).ArchivedAt;
+        async Task<DateTimeOffset?> DefinitionArchivedAtAsync() =>
+            (await db.MedicationDefinitions.AsNoTracking().SingleAsync(d => d.Id == definition)).ArchivedAt;
+
+        // A rename, twice: one name, trimmed.
+        var rename = new { name = "  Synthetic renamed person  " };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(personPath, rename)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(personPath, rename)).StatusCode);
+        var renamed = await client.GetOk($"/api/households/{household}/workspace");
+        Assert.Equal(
+            "Synthetic renamed person",
+            Assert.Single(renamed.GetProperty("people").EnumerateArray()).GetProperty("name").GetString());
+
+        // Archiving a person, twice: the second send neither moves the archive date nor
+        // pauses the plan a second time.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(personPath)).StatusCode);
+        var personArchivedAt = await PersonArchivedAtAsync();
+        Assert.NotNull(personArchivedAt);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(personPath)).StatusCode);
+        Assert.Equal(personArchivedAt, await PersonArchivedAtAsync());
+        Assert.Equal(1, await PlanEventsAsync(ChangeKind.CascadeDeactivated));
+
+        // Restoring them, twice: back once, and still back.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"{personPath}/restore", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"{personPath}/restore", new { })).StatusCode);
+        var restored = await client.GetOk($"/api/households/{household}/workspace");
+        Assert.False(Assert.Single(restored.GetProperty("people").EnumerateArray()).GetProperty("isArchived").GetBoolean());
+
+        // Their plan stayed paused; resuming it is the household's decision, taken here so
+        // the medicine's archive below has a running plan to set aside.
+        await client.PostOk($"/api/households/{household}/plans/{plan}/paused", new { isPaused = false });
+
+        // The same medicine edit, twice: one change in the trail, not a second whose
+        // before and after are the same.
+        var edit = new
+        {
+            name = "Synthetic tablet",
+            form = "Tablet",
+            unit = "Tablet",
+            strength = "500 mg",
+            notes = "Synthetic note",
+            cautionWarning = "Synthetic pharmacist warning",
+        };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(definitionPath, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(definitionPath, edit)).StatusCode);
+        Assert.Equal(1, await DefinitionEventsAsync(ChangeKind.Updated));
+
+        // Archiving the medicine, twice: one archive date, one Archived event, and one
+        // paused version appended to the plan rather than two.
+        var versionsBefore = await db.TreatmentPlanVersions.AsNoTracking()
+            .CountAsync(version => version.TreatmentPlanId == plan);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(definitionPath)).StatusCode);
+        var definitionArchivedAt = await DefinitionArchivedAtAsync();
+        Assert.NotNull(definitionArchivedAt);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(definitionPath)).StatusCode);
+        Assert.Equal(definitionArchivedAt, await DefinitionArchivedAtAsync());
+        Assert.Equal(1, await DefinitionEventsAsync(ChangeKind.Archived));
+        Assert.Equal(versionsBefore + 1, await db.TreatmentPlanVersions.AsNoTracking()
+            .CountAsync(version => version.TreatmentPlanId == plan));
+        Assert.Equal(2, await PlanEventsAsync(ChangeKind.CascadeDeactivated));
+
+        // Restoring the medicine, twice: one Restored event.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"{definitionPath}/restore", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"{definitionPath}/restore", new { })).StatusCode);
+        Assert.Equal(1, await DefinitionEventsAsync(ChangeKind.Restored));
+        var back = await client.GetOk($"/api/households/{household}/workspace");
+        Assert.False(Assert.Single(back.GetProperty("medications").EnumerateArray()).GetProperty("isArchived").GetBoolean());
+
+        // A row the server never had — a create refused before the edit went out — is a
+        // plain 404 on every one of the six, never a 204 that would hide the loss.
+        var unknownPerson = $"/api/households/{household}/people/{Guid.NewGuid()}";
+        var unknownDefinition = $"/api/households/{household}/medication-definitions/{Guid.NewGuid()}";
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(unknownPerson, rename)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync(unknownPerson)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"{unknownPerson}/restore", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(unknownDefinition, edit)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync(unknownDefinition)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"{unknownDefinition}/restore", new { })).StatusCode);
+    }
+
+    /// <summary>
+    /// The phone edits a medicine by sending the whole definition back from its cache of
+    /// <c>/workspace</c>, the fields it shows and the ones it does not. Mapped the way the
+    /// phone maps it — <c>cautions.x</c> to <c>cautionX</c>, the capacity to its numerator
+    /// and denominator — an unedited definition must come back unchanged, so a save that
+    /// touched nothing cannot blank a caution or drop a tag.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task A_medicine_sent_back_whole_from_the_workspace_is_unchanged()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+
+        var definition = await client.PostId($"/api/households/{household}/medication-definitions", new
+        {
+            name = "Synthetic sachet",
+            form = "Sachet",
+            unit = "Sachet",
+            strength = "500 mg",
+            brand = "Synthetic brand",
+            manufacturer = "Synthetic manufacturer",
+            activeIngredients = new[] { "synthetic ingredient a", "synthetic ingredient b" },
+
+            // Half a sachet: the capacity has to survive as the exact pair.
+            defaultPackageCapacityNumerator = 1,
+            defaultPackageCapacityDenominator = 2,
+            category = "Synthetic category",
+            tags = new[] { "synthetic tag a", "synthetic tag b" },
+            notes = "Synthetic note",
+            cautionDoNotTakeWith = "Synthetic do-not-take-with note",
+            cautionFoodsToAvoid = "Synthetic food note",
+            cautionThingsToDo = "Synthetic to-do note",
+            cautionThingsToAvoid = "Synthetic to-avoid note",
+            cautionWarning = "Synthetic pharmacist warning",
+            coverage = "SelfPaid",
+            doNotTakeWithTags = new[] { "synthetic conflict" },
+        });
+
+        var workspace = await client.GetOk($"/api/households/{household}/workspace");
+        var row = Assert.Single(workspace.GetProperty("medications").EnumerateArray());
+        AssertEveryFieldPresent(row, WorkspaceMedicationFields);
+
+        static string? Text(JsonElement element, string property) => element.GetProperty(property).GetString();
+        static string[] List(JsonElement element, string property) =>
+            element.GetProperty(property).EnumerateArray().Select(entry => entry.GetString()!).ToArray();
+
+        var cautions = row.GetProperty("cautions");
+        var capacity = row.GetProperty("defaultPackageCapacity");
+
+        var body = new
+        {
+            name = Text(row, "name"),
+            form = Text(row, "form"),
+            unit = Text(row, "unit"),
+            strength = Text(row, "strength"),
+            brand = Text(row, "brand"),
+            manufacturer = Text(row, "manufacturer"),
+            activeIngredients = List(row, "activeIngredients"),
+            defaultPackageCapacityNumerator = capacity.GetProperty("numerator").GetInt64(),
+            defaultPackageCapacityDenominator = capacity.GetProperty("denominator").GetInt64(),
+            category = Text(row, "category"),
+            tags = List(row, "tags"),
+            notes = Text(row, "notes"),
+            cautionDoNotTakeWith = Text(cautions, "doNotTakeWith"),
+            cautionFoodsToAvoid = Text(cautions, "foodsToAvoid"),
+            cautionThingsToDo = Text(cautions, "thingsToDo"),
+            cautionThingsToAvoid = Text(cautions, "thingsToAvoid"),
+            cautionWarning = Text(cautions, "warning"),
+            coverage = Text(row, "coverage"),
+            doNotTakeWithTags = List(row, "doNotTakeWithTags"),
+        };
+
+        var put = await client.PutAsJsonAsync(
+            $"/api/households/{household}/medication-definitions/{definition}", body);
+        Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
+
+        // Nothing changed, so nothing is recorded as having changed.
+        await using var db = harness.NewDbContext();
+        Assert.Equal(0, await db.MedicationDefinitionChangeEvents.AsNoTracking()
+            .CountAsync(e => e.MedicationDefinitionId == definition && e.Kind == ChangeKind.Updated));
+
+        // And the workspace reads back exactly as it did before the save.
+        var after = await client.GetOk($"/api/households/{household}/workspace");
+        Assert.Equal(row.GetRawText(), Assert.Single(after.GetProperty("medications").EnumerateArray()).GetRawText());
     }
 
     private static void AssertEveryFieldPresent(JsonElement row, string[] fields)

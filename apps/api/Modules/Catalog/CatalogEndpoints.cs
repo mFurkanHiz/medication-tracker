@@ -152,9 +152,16 @@ public static class CatalogEndpoints
                 parsed.Coverage,
                 parsed.DoNotTakeWithTags);
 
-            db.MedicationDefinitionChangeEvents.Add(new MedicationDefinitionChangeEvent(
-                Guid.CreateVersion7(), householdId, definition.Id, HouseholdAccess.RequireAccountId(context),
-                ChangeKind.Updated, before, Snapshot(definition), DateTimeOffset.UtcNow));
+            // A save that changes nothing — the phone sending a definition back whole,
+            // or resending an edit it queued offline — is not a change, and the audit
+            // trail does not record one.
+            var after = Snapshot(definition);
+            if (after != before)
+            {
+                db.MedicationDefinitionChangeEvents.Add(new MedicationDefinitionChangeEvent(
+                    Guid.CreateVersion7(), householdId, definition.Id, HouseholdAccess.RequireAccountId(context),
+                    ChangeKind.Updated, before, after, DateTimeOffset.UtcNow));
+            }
 
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -178,6 +185,14 @@ public static class CatalogEndpoints
             if (definition is null)
             {
                 return Results.NotFound();
+            }
+
+            // Archiving what is already archived is a replay and a no-op: the archive date
+            // does not move, no second event is written, and a plan resumed since is not
+            // paused again.
+            if (definition.IsArchived)
+            {
+                return Results.NoContent();
             }
 
             var accountId = HouseholdAccess.RequireAccountId(context);
@@ -228,6 +243,12 @@ public static class CatalogEndpoints
             if (definition is null)
             {
                 return Results.NotFound();
+            }
+
+            // Restoring what is not archived is a replay and a no-op, with no event.
+            if (!definition.IsArchived)
+            {
+                return Results.NoContent();
             }
 
             var before = Snapshot(definition);

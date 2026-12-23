@@ -79,7 +79,10 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
    (`docs/releases/mobile-v1.0.1.md`). The server became `v1.1.0` on 2026-12-23: the
    additions the phone needed (PRs #64 to #68) are a MINOR change under ADR 0017
    (`docs/releases/v1.1.0.md`). The phone stays at `1.0.1` until the parity list below is
-   empty for its screens; then it can be `mobile-v1.1.0`.
+   empty for its screens. That happened with part 11, which needs the `v1.2.0` server:
+   since PR #86 the app reports `1.2.0`, and the release will be tagged `mobile-v1.2.0`
+   once that build passes on the device (ADR 0017 rule 2: the number is the server
+   version it is at parity with).
    Then the plans, stock, people and history surfaces, and later reports, export and
    counting, as their own slices — the owner's priority is closing the gap to the web.
 
@@ -277,10 +280,31 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
   - **Tests.** Unit tests for the seed, the delta, the correction request, the refusal
     codes and both new kinds; a Node SQLite test for the two local effects (applied
     twice, and over a refresh before and after the server made the correction).
-  - **Not yet seen on a device.**
-- **Still web-only:** nothing the web decides about existing records. The Today screen
-  does not offer the stock-source correction yet (History does), and counts older than
-  the newest 20 are listed on the web only.
+  - **Device check passed on 2026-12-24, 00:06–00:19 (13 minutes)**, build e4fbac5
+    (main 0d0b642 plus the dependency update of PR #85), synthetic records only,
+    archived afterwards. The upgrade to schema v11 and the first sync were clean. Two
+    sachet boxes were added to the synthetic medicine. A count of 4 → 3½ was saved
+    online and listed under past counts with a Correct button. Offline, it was
+    corrected to 3 ("Correction: 1 row · waiting to sync"), and after the network came
+    back it synced as revision 2, with the first count marked as having a newer
+    revision. A dose drawn from Box 1 was moved to Box 2 offline: History showed the
+    move waiting and the stock moved at once (Box 1 2/2, Box 2 1/2, total unchanged).
+    After the sync, History listed the dose under Box 2. The plan-delete dialog's
+    buttons read "Vazgeç" and "Planı sil", in their written case. The phone was left on
+    the home screen with Wi-Fi, mobile data and automatic time on, and with only the
+    three existing reminders armed.
+  - **Found there, fixed in PR #86:** an amount with a plain fraction was written with
+    no space, so 7/5 showed as `12/5`. The add-stock sheet put that text into its
+    capacity field and would have saved 12/5. The dose sheet put `½` into its amount
+    field, which the parser cannot read. Both clients now write `1 2/5`. Both sheets fill
+    their fields with typeable text. A reminder's signature now includes its words, so
+    an armed alarm picks up the new text.
+- **Still web-only:** nothing the web decides about existing records. One shortcut
+  differs: right after a dose is recorded, the web's Today screen offers "Correct the
+  stock source" for it. The phone records a dose offline, so the server has not yet
+  chosen the dose's stock source, and there is nothing to correct. Once the dose has
+  synced, the same correction is offered in History. Both clients list the newest 20
+  accepted counts (the endpoint's default), so older counts are not a gap between them.
 
 ## Known gap, closed (PR #68)
 

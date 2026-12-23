@@ -52,22 +52,24 @@ export function formatQuantity(value: Quantity | null | undefined): string {
   const magnitude = Math.abs(numerator);
   const whole = Math.floor(magnitude / denominator);
   const remainder = magnitude % denominator;
-  const fraction = VULGAR[`${remainder}/${denominator}`] ?? `${remainder}/${denominator}`;
+  const glyph = VULGAR[`${remainder}/${denominator}`];
 
   if (whole === 0) {
-    return `${sign}${fraction}`;
+    return `${sign}${glyph ?? `${remainder}/${denominator}`}`;
   }
 
-  return `${sign}${whole}${fraction}`;
+  // A plain fraction keeps a space from its whole part: written together, 9/7 read as
+  // "12/7" — twelve sevenths, a different number.
+  return glyph ? `${sign}${whole}${glyph}` : `${sign}${whole} ${remainder}/${denominator}`;
 }
 
 /**
  * An exact amount as a person would type it back: `20`, `1/2`, `1 2/5`.
  *
  * Editable fields are seeded with this rather than with {@link formatQuantity}, whose
- * `½` and `12/5` (for 7/5) {@link parseQuantity} cannot read back as the same amount: the
- * first blocked the save, the second saved a different number without a word. The phone
- * has the same function (`apps/mobile/src/lib/commands.ts`).
+ * `½` {@link parseQuantity} cannot read back, so a seeded field blocked the save. (Until
+ * 1.2.0 the display form also wrote 7/5 as `12/5`, which saved a different number without
+ * a word.) The phone has the same function (`apps/mobile/src/lib/commands.ts`).
  */
 export function quantityInputText(value: { numerator: number; denominator: number }): string {
   // Reduced first, for the reason formatQuantity gives: an unreduced 4/2 would otherwise

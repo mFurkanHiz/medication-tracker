@@ -3,8 +3,7 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-nati
 import { useSQLiteContext } from 'expo-sqlite';
 import { enqueueCommand } from '../data/outbox';
 import type { StockRow } from '../data/snapshot';
-import { buildAddStock } from '../lib/commands';
-import { formatQuantity } from '../lib/quantity';
+import { buildAddStock, quantityInputText } from '../lib/commands';
 import { Button, Card, Notice, palette, useTranslate } from '../ui/theme';
 
 /**
@@ -25,7 +24,7 @@ export function AddStockSheet({ row, onClose, onQueued }: { row: StockRow; onClo
 
   const [fullPackages, setFullPackages] = useState('1');
   const [openedRemaining, setOpenedRemaining] = useState('');
-  const [capacity, setCapacity] = useState(offeredCapacity ? formatQuantity(offeredCapacity) : '');
+  const [capacity, setCapacity] = useState(offeredCapacity ? quantityInputText(offeredCapacity) : '');
   const [loose, setLoose] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

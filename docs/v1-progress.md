@@ -100,9 +100,12 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    person and medicine). Evidence: `pnpm typecheck:mobile`, `pnpm test:mobile`,
    `pnpm check:mobile-migration`, `pnpm lint` and the Release build pass locally;
    PostgreSQL tests run in CI. The server change must deploy before a phone build that
-   carries it. **Next exact slice:** a device check of parts 9 and 10, about 20 minutes:
-   rename, edit, archive and restore once each; edit a plan and delete one, offline and
-   back. Still web-only: correcting a count or a dose's stock source.
+   carries it. **Web fixes (PR #81):** a medicine edit keeps its unit and manufacturer,
+   and editable amounts are seeded as exact text (`1/2`, `1 2/5`). **Device check of
+   parts 9 and 10 passed on 2026-12-23** in two short windows of 11 and 9 minutes, with
+   synthetic records only. The evidence is in `docs/mobile-resume-plan.md`. **Next exact
+   slice:** correcting a count or a dose's stock source on the phone. Those are the last
+   web-only actions; after them the phone can be released as `mobile-v1.1.0`.
 2. **On the owner's computer**, a second session takes over the device work (hand-off
    prompt and Devir Notu on the Notion project page, 2026-10-11). It does, in order: push the `v1.0.1`
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install

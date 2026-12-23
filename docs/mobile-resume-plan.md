@@ -158,7 +158,19 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
     trace.
   - **Tests.** `MobileContractTests` pins the replays and that a definition sent back
     whole from the workspace changes nothing.
-  - Not yet seen on a device.
+  - **Seen on a device, 2026-12-23, 11 minutes** (Huawei SNE-LX1, Android 10). The build
+    was main f472c3d, installed over 1.0.1; the v8 to v9 upgrade and the first sync were
+    clean. Data used: a new synthetic person and a new synthetic medicine, Sachet, box
+    size 1 2/5.
+    - Offline rename, edit and archive showed at once, each with its queued line;
+      archive asked first in the web's words.
+    - After the network came back, the sync drained the queue and the server returned
+      every change.
+    - Online restore needed no confirmation.
+    - The edit sheet seeded the box size as `1 2/5` (the display form would have read
+      `12/5`), and the server sent 1 2/5 back after the round trip.
+    - Found: the unit shows untranslated (`0 sachet`). This predates part 9 and affects
+      the web too; it is in the Backlog.
 - **Sprint 8, part 10, 2026-12-23:** a plan's dose and schedule can be edited on the
   phone, and a plan made by mistake deleted, through the outbox.
   - **The edit sheet** shows the add sheet's schedule, timing, meal and date cards (now a
@@ -199,7 +211,18 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
     body sent back whole from the workspace, and the household check.
   - Open for the owner: an edit sends the device's zone, as the web sends the viewer's;
     every-N-days and every-N-months re-anchor on the edit's start (web parity).
-  - Not yet seen on a device.
+  - **Seen on a device, 2026-12-23, 9 minutes.** The build was main 647952e; the v9 to
+    v10 upgrade and the first sync were clean. A synthetic plan was made: 1/2 sachet,
+    every day at 23:30.
+    - Offline, the edit sheet seeded the dose as `1/2`. Changing it to `1 1/2` showed
+      at once as 1½ with its queued line, and the server returned 1½ after the sync.
+    - Offline, an untouched Save on a plan that started on 12 Oct queued nothing. The
+      queue held only the test edit.
+    - Offline delete asked first in the web's words and removed the card. After the
+      sync the plan did not come back, and its 23:30 reminder was gone from the
+      alarms.
+    - Found: Android capitalises the dialog's button as `PLANI SIL`, not `PLANI SİL`.
+      This is cosmetic and is in the Backlog.
 - **Still web-only:** correcting a count or a dose's stock source.
 
 ## Known gap, closed (PR #68)

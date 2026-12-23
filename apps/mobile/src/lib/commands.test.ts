@@ -504,9 +504,8 @@ describe('quantityInputText', () => {
     expect(quantityInputText({ numerator: 20, denominator: 1 })).toBe('20');
     expect(quantityInputText({ numerator: 1, denominator: 2 })).toBe('1/2');
     expect(quantityInputText({ numerator: 7, denominator: 5 })).toBe('1 2/5');
-    // The trap it avoids: the display form does not read back as the same amount.
+    // The trap it avoids: the display form's glyphs do not read back at all.
     expect(parseQuantity(formatQuantity({ numerator: 1, denominator: 2 }))).toBeNull();
-    expect(parseQuantity(formatQuantity({ numerator: 7, denominator: 5 }))).toEqual({ numerator: 12, denominator: 5 });
   });
 });
 

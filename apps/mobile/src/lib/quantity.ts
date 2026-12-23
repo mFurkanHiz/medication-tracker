@@ -26,13 +26,19 @@ const VULGAR: Record<string, string> = {
   '3/4': '¾',
 };
 
-/** Reads as `20`, `7½`, `¾`. The underlying value stays exact. */
+/**
+ * Reads as `20`, `7½`, `¾`, `1 2/5`. The underlying value stays exact.
+ *
+ * A whole part and a plain fraction are kept apart by a space: written together, 7/5
+ * read as `12/5`, which is 2.4 — on the stock screen, and in the add-stock sheet that
+ * seeded its capacity field with this text and saved it back as 12/5.
+ */
 export function formatQuantity(value: Quantity | null | undefined): string {
   if (!value) {
     return '—';
   }
 
-  const { numerator, denominator } = value;
+  const { numerator, denominator } = reduce(value.numerator, value.denominator);
   if (denominator === 1) {
     return String(numerator);
   }
@@ -41,9 +47,13 @@ export function formatQuantity(value: Quantity | null | undefined): string {
   const magnitude = Math.abs(numerator);
   const whole = Math.floor(magnitude / denominator);
   const remainder = magnitude % denominator;
-  const fraction = VULGAR[`${remainder}/${denominator}`] ?? `${remainder}/${denominator}`;
+  const glyph = VULGAR[`${remainder}/${denominator}`];
 
-  return whole === 0 ? `${sign}${fraction}` : `${sign}${whole}${fraction}`;
+  if (whole === 0) {
+    return `${sign}${glyph ?? `${remainder}/${denominator}`}`;
+  }
+
+  return glyph ? `${sign}${whole}${glyph}` : `${sign}${whole} ${remainder}/${denominator}`;
 }
 
 /**

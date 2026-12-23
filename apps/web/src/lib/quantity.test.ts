@@ -50,7 +50,13 @@ describe('formatQuantity', () => {
 
   it('falls back to a plain fraction rather than inventing a glyph', () => {
     expect(formatQuantity(q(5, 7))).toBe('5/7');
-    expect(formatQuantity(q(9, 7))).toBe('12/7');
+  });
+
+  it('keeps a whole part apart from a plain fraction, so 9/7 does not read as twelve sevenths', () => {
+    expect(formatQuantity(q(9, 7))).toBe('1 2/7');
+    expect(formatQuantity(q(7, 5))).toBe('1 2/5');
+    expect(formatQuantity(q(-7, 5))).toBe('-1 2/5');
+    expect(parseQuantity(formatQuantity(q(7, 5)))).toMatchObject({ numerator: 7, denominator: 5 });
   });
 
   it('says nothing rather than zero when there is no amount', () => {
@@ -152,9 +158,8 @@ describe('quantityInputText', () => {
    * "½" blocked the save, and 7/5's "12/5" saved as twelve fifths without a word — a
    * different dose, as a new plan version, when the person had only changed the time.
    */
-  it('avoids the display form, which does not read back as the same amount', () => {
+  it('avoids the display form, whose glyphs do not read back at all', () => {
     expect(parseQuantity(formatQuantity(q(1, 2)))).toBeNull();
-    expect(parseQuantity(formatQuantity(q(7, 5)))).toEqual({ numerator: 12, denominator: 5 });
   });
 });
 

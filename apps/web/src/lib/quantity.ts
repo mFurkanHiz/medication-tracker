@@ -52,13 +52,15 @@ export function formatQuantity(value: Quantity | null | undefined): string {
   const magnitude = Math.abs(numerator);
   const whole = Math.floor(magnitude / denominator);
   const remainder = magnitude % denominator;
-  const fraction = VULGAR[`${remainder}/${denominator}`] ?? `${remainder}/${denominator}`;
+  const glyph = VULGAR[`${remainder}/${denominator}`];
 
   if (whole === 0) {
-    return `${sign}${fraction}`;
+    return `${sign}${glyph ?? `${remainder}/${denominator}`}`;
   }
 
-  return `${sign}${whole}${fraction}`;
+  // A plain fraction keeps a space from its whole part: written together, 9/7 read as
+  // "12/7" — twelve sevenths, a different number.
+  return glyph ? `${sign}${whole}${glyph}` : `${sign}${whole} ${remainder}/${denominator}`;
 }
 
 /**

@@ -4,6 +4,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { enqueueDose } from '../data/outbox';
 import { readPackageOptions, type LocalDueDose, type PackageOption } from '../data/snapshot';
 import type { DoseSource } from '../lib/api';
+import { quantityInputText } from '../lib/commands';
 import { formatQuantity, parseQuantity } from '../lib/quantity';
 import { Badge, Button, Card, Notice, palette, useTranslate } from '../ui/theme';
 
@@ -28,7 +29,7 @@ export function DoseDetailsSheet({
 
   const [source, setSource] = useState<DoseSource>('Automatic');
   const [packageId, setPackageId] = useState<string | null>(null);
-  const [amount, setAmount] = useState(formatQuantity(dose.dose));
+  const [amount, setAmount] = useState(quantityInputText(dose.dose));
   const [outcome, setOutcome] = useState<'Taken' | 'PartialDose' | 'ExtraDose'>('Taken');
   const [note, setNote] = useState('');
   const [packages, setPackages] = useState<PackageOption[]>([]);

@@ -7,10 +7,9 @@ box did that tablet come from, and what happens when the answer was wrong?**
 Live web application:
 [medicationtracker.rapidconfigs.com](https://medicationtracker.rapidconfigs.com)
 
-> **Status.** The live site runs the previous release. The package-first domain rebuild
-> described below is on `claude/v1-domain-rebuild` and is not deployed yet; the web and
-> mobile clients are being rebuilt against it. Owner-accepted V1 is not complete — see
-> [`docs/v1-acceptance.md`](docs/v1-acceptance.md).
+> **Status.** The package-first domain rebuild described below is merged and live.
+> Owner-accepted V1 is complete: web `v1.0.1` (2026-10-08), with the phone delivered afterwards as
+> `mobile-v1.0.1` (2026-12-23). See [`docs/v1-acceptance.md`](docs/v1-acceptance.md).
 
 ## The problem
 

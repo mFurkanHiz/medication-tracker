@@ -163,6 +163,6 @@ screen.
   extent.
 - No exact alarms: the notification library does not request `SCHEDULE_EXACT_ALARM`, so
   a reminder may be deferred under Doze. These are adherence reminders, not alarms.
-- The physical-device acceptance rows (28, 29 in `docs/v1-acceptance.md`) stay
-  `DEFERRED` until they are actually run on the phone: reboot, permission revocation,
-  time-zone change, daylight-saving transition, Doze.
+- The physical-device acceptance rows (28, 29 in `docs/v1-acceptance.md`) were run on
+  the phone (reboot, force stop, app update, permission revocation, time-zone change,
+  daylight-saving transition, Doze) and are `DONE` as of `mobile-v1.0.1`, 2026-12-23.

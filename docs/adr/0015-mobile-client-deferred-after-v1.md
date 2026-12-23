@@ -1,6 +1,7 @@
 # ADR 0015 — The mobile client is deferred past V1; its infrastructure is kept
 
-Status: Accepted — 2026-10-04
+Status: Accepted — 2026-10-04. Amended 2026-12-23: the client was delivered after V1 as
+`mobile-v1.0.1`, and rows 28 and 29 are `DONE` (see the addendum at the end).
 
 Narrows the mobile half of the V1 acceptance scope defined in `docs/v1-acceptance.md`.
 Owner-approved: the owner asked, on 2026-10-04, for the mobile infrastructure to remain
@@ -65,6 +66,9 @@ mobile job.
 
 ### 4. The acceptance document records deferral, not completion
 
+*(As decided on 2026-10-04. For rows 28 and 29 this was superseded by the 2026-12-23
+addendum below; the mobile halves of rows 34 and 37 are unchanged.)*
+
 Acceptance rows 28 (offline mobile) and 29 (local reminders) are marked `DEFERRED` with
 this ADR and the owner's approval date. They are **not** marked `DONE`. The mobile halves
 of row 34 (accessibility) and row 37 (security: mobile secure storage review) are
@@ -89,3 +93,42 @@ nothing in this ADR or that document may be worded so as to suggest otherwise.
 - The risk accepted is drift of a kind no test catches: the Expo SDK, the notification
   library and the Android platform will all move while nothing exercises them on a device.
   The longer the deferral, the more of the resumed work is upgrade rather than feature.
+
+## Addendum — 2026-12-23: delivered after V1 as `mobile-v1.0.1`
+
+Owner decision, 2026-12-23 ("1. A"), after the device results of 2026-12-21/22.
+
+The mobile client this ADR deferred has since been delivered, after V1, and released as
+`mobile-v1.0.1` (ADR 0017). The release channel is the one the owner chose on 2026-10-05:
+a release APK installed over USB from the owner's computer
+(`docs/mobile-device-install.md`). Rows 28 and 29 were run on the owner's phone, a
+Huawei SNE-LX1 on Android 10:
+- **Offline daily work:** a dose recorded offline was kept, survived `am force-stop`, and
+  synced once.
+- **Reminders:** they recovered across reboot, force stop and app update, and followed a
+  permission revoke and re-grant, a time-zone change and a DST change, firing with no
+  network.
+
+Rows 28 and 29 of `docs/v1-acceptance.md` are therefore `DONE`. Each row says that the
+delivery came after V1 and names the release.
+
+What does not change:
+- **V1 itself.** `v1.0.1` (2026-10-08, `214dee4`) was a web release with mobile
+  infrastructure in place. It did not include the offline client, and its release notes
+  stay as written.
+- **The mobile halves of rows 34 and 37.** The mobile accessibility audit and the mobile
+  secure-storage review are not part of this delivery. They remain deferred.
+- **The Android version gap.** The device ran Android 10. Behaviour without
+  `SCHEDULE_EXACT_ALARM` on Android 12 and later has not been seen on a device.
+- **What row 28 rests on outside the phone.** Two parts of row 28 were never exercised
+  on the device: replaying the same key after a lost response, and a conflict with the
+  server. Both rest on the API's tests (sync idempotency and conflict marking). The
+  device showed offline recording, survival of termination, and a single allocation
+  after two syncs.
+- **Which build ran which check.** Not every result was seen on the tagged build:
+  - 2026-12-22, on `c495e70`: app update, permission, time zone and DST.
+  - Earlier: the offline dose and Doze (2026-10-12), reboot (2026-12-21) and force stop
+    (the PR #73 build).
+
+  The reminder and outbox code those checks depend on was carried forward unchanged,
+  apart from the fixes listed in `docs/releases/mobile-v1.0.1.md`.

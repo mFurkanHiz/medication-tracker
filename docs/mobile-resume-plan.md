@@ -47,9 +47,9 @@ Ordered by what would be wrong on the phone, not by size.
 
 ## Still missing from V1's point of view
 
-Reports, export and counting have no mobile surface (noted in ADR 0015), and the
-physical-device acceptance rows 28 and 29 are `DEFERRED`, not done. They stay that way
-until a release channel exists.
+Rows 28 and 29 were deferred past V1 (ADR 0015). They were delivered afterwards, run on
+the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DONE`
+(ADR 0015 addendum).
 
 ## The order
 
@@ -68,11 +68,15 @@ until a release channel exists.
    daily or weekly version; an end date, a future start, every-N-days and the monthly
    patterns are bounded runs of exact instants. A plan ended on the web no longer keeps
    reminding on the phone.
-5. **Physical-device acceptance** (rows 28, 29): reboot, permission revocation, time-zone
-   change, DST, Doze — on the owner's Android phone, after the install.
+5. **Physical-device acceptance** (rows 28, 29) — done, 2026-10-12 and 2026-12-21/22, on
+   the owner's Android 10 phone: offline recording, sync, reboot, force stop, app update,
+   permission revocation, time-zone change, DST and Doze (`docs/v1-progress.md`,
+   *Device evidence*).
 6. **Version**: the app reports `1.0.1` (its `app.json`) since the `v1.0.1` cut, meaning it
    understands everything the `v1.0.1` server sends for the screens it has. The
-   `mobile-v1.0.1` tag is created when a build has been verified on the owner's device.
+   `mobile-v1.0.1` tag is created when a build has been verified on the owner's device —
+   done 2026-12-23, on `c495e70`, the build installed and tested on the phone
+   (`docs/releases/mobile-v1.0.1.md`).
    Then the plans, stock, people and history surfaces, and later reports, export and
    counting, as their own slices — the owner's priority is closing the gap to the web.
 

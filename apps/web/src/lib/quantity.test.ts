@@ -5,6 +5,7 @@ import {
   formatQuantity,
   isPositive,
   parseQuantity,
+  quantityInputText,
   type Quantity,
 } from './quantity';
 
@@ -121,6 +122,39 @@ describe('parseQuantity', () => {
     for (const input of ['', '   ', 'abc', '1/0', '1/', '/2', '.', '5.', '1..5', '½', '1 2']) {
       expect(parseQuantity(input), `"${input}"`).toBeNull();
     }
+  });
+});
+
+describe('quantityInputText', () => {
+  it('reads back through parseQuantity as exactly the same amount', () => {
+    for (const [numerator, denominator] of [[20, 1], [1, 2], [3, 4], [7, 5], [15, 2], [-3, 2]] as const) {
+      expect(parseQuantity(quantityInputText(q(numerator, denominator))), `${numerator}/${denominator}`).toEqual({
+        numerator,
+        denominator,
+      });
+    }
+  });
+
+  it('writes what a person would type, never the display form', () => {
+    expect(quantityInputText(q(20, 1))).toBe('20');
+    expect(quantityInputText(q(1, 2))).toBe('1/2');
+    expect(quantityInputText(q(7, 5))).toBe('1 2/5');
+    expect(quantityInputText(q(-3, 2))).toBe('-1 1/2');
+  });
+
+  it('reduces first, so an unreduced whole amount is not written as "2 0/2"', () => {
+    expect(quantityInputText(q(4, 2))).toBe('2');
+    expect(quantityInputText(q(2, 4))).toBe('1/2');
+  });
+
+  /**
+   * The trap it exists for. Editable fields used to be seeded with the display form:
+   * "½" blocked the save, and 7/5's "12/5" saved as twelve fifths without a word — a
+   * different dose, as a new plan version, when the person had only changed the time.
+   */
+  it('avoids the display form, which does not read back as the same amount', () => {
+    expect(parseQuantity(formatQuantity(q(1, 2)))).toBeNull();
+    expect(parseQuantity(formatQuantity(q(7, 5)))).toEqual({ numerator: 12, denominator: 5 });
   });
 });
 

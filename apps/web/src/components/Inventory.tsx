@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, type AddStockInput, type MedicationDefinitionInput, type UpdatePackageInput } from '@/lib/api';
+import { api, type AddStockInput, type UpdatePackageInput } from '@/lib/api';
 import { cautionList, enumKey, useLocale, type MessageKey, describeError } from '@/lib/i18n';
-import { addQuantities, formatQuantity, parseQuantity, type Quantity } from '@/lib/quantity';
+import { buildDefinitionInput, definitionFields } from '@/lib/medication-definition';
+import { addQuantities, formatQuantity, parseQuantity, quantityInputText, type Quantity } from '@/lib/quantity';
 import type {
   Forecast, MedicationDefinition, MedicationPackage, Person, TreatmentPlan, Workspace,
 } from '@/lib/types';
@@ -731,61 +732,40 @@ function DefinitionDialog({ household, definition, onClose, onSaved }: {
   onSaved: () => void;
 }) {
   const { t } = useLocale();
-  const [name, setName] = useState(definition?.name ?? '');
-  const [form, setForm] = useState(definition?.form ?? 'Tablet');
-  const [strength, setStrength] = useState(definition?.strength ?? '');
-  const [brand, setBrand] = useState(definition?.brand ?? '');
-  const [ingredients, setIngredients] = useState((definition?.activeIngredients ?? []).join(', '));
-  const [capacity, setCapacity] = useState(
-    definition?.defaultPackageCapacity ? formatQuantity(definition.defaultPackageCapacity) : '',
-  );
-  const [category, setCategory] = useState(definition?.category ?? '');
-  const [tags, setTags] = useState((definition?.tags ?? []).join(', '));
-  const [notes, setNotes] = useState(definition?.notes ?? '');
-  const [doNotTakeWith, setDoNotTakeWith] = useState(definition?.cautions?.doNotTakeWith ?? '');
-  const [doNotTakeWithTags, setDoNotTakeWithTags] = useState((definition?.doNotTakeWithTags ?? []).join(', '));
-  const [foodsToAvoid, setFoodsToAvoid] = useState(definition?.cautions?.foodsToAvoid ?? '');
-  const [thingsToDo, setThingsToDo] = useState(definition?.cautions?.thingsToDo ?? '');
-  const [thingsToAvoid, setThingsToAvoid] = useState(definition?.cautions?.thingsToAvoid ?? '');
-  const [warning, setWarning] = useState(definition?.cautions?.warning ?? '');
-  const [coverage, setCoverage] = useState(definition?.coverage ?? 'Unspecified');
+  // Seeded once from the stored definition; see medication-definition.ts for why the box
+  // size is not seeded with its display form.
+  const [initial] = useState(() => definitionFields(definition));
+  const [name, setName] = useState(initial.name);
+  const [form, setForm] = useState(initial.form);
+  const [strength, setStrength] = useState(initial.strength);
+  const [brand, setBrand] = useState(initial.brand);
+  const [ingredients, setIngredients] = useState(initial.ingredients);
+  const [capacity, setCapacity] = useState(initial.capacity);
+  const [category, setCategory] = useState(initial.category);
+  const [tags, setTags] = useState(initial.tags);
+  const [notes, setNotes] = useState(initial.notes);
+  const [doNotTakeWith, setDoNotTakeWith] = useState(initial.doNotTakeWith);
+  const [doNotTakeWithTags, setDoNotTakeWithTags] = useState(initial.doNotTakeWithTags);
+  const [foodsToAvoid, setFoodsToAvoid] = useState(initial.foodsToAvoid);
+  const [thingsToDo, setThingsToDo] = useState(initial.thingsToDo);
+  const [thingsToAvoid, setThingsToAvoid] = useState(initial.thingsToAvoid);
+  const [warning, setWarning] = useState(initial.warning);
+  const [coverage, setCoverage] = useState(initial.coverage);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit() {
-    if (name.trim() === '') {
-      setError(t('errorGeneric'));
+    // The unit and the manufacturer have no field here and go back as stored; leaving
+    // them out reset them, because the server's PUT replaces every detail.
+    const built = buildDefinitionInput(definition, {
+      name, form, strength, brand, ingredients, capacity, category, tags, notes,
+      doNotTakeWith, doNotTakeWithTags, foodsToAvoid, thingsToDo, thingsToAvoid, warning, coverage,
+    });
+    if (!built.ok) {
+      setError(t(built.error));
       return;
     }
-
-    const parsedCapacity = capacity.trim() === '' ? null : parseQuantity(capacity);
-    if (capacity.trim() !== '' && !parsedCapacity) {
-      setError(t('errorGeneric'));
-      return;
-    }
-
-    const input: MedicationDefinitionInput = {
-      name: name.trim(),
-      form,
-      strength: strength.trim() || null,
-      brand: brand.trim() || null,
-      activeIngredients: splitList(ingredients),
-      defaultPackageCapacityNumerator: parsedCapacity?.numerator ?? null,
-      defaultPackageCapacityDenominator: parsedCapacity?.denominator ?? null,
-      category: category.trim() || null,
-      tags: splitList(tags),
-      notes: notes.trim() || null,
-
-      // Blank is sent as null, not as "". An empty string would come back and render as
-      // a warning with nothing in it, which is how a warning block stops being read.
-      cautionDoNotTakeWith: doNotTakeWith.trim() || null,
-      cautionFoodsToAvoid: foodsToAvoid.trim() || null,
-      cautionThingsToDo: thingsToDo.trim() || null,
-      cautionThingsToAvoid: thingsToAvoid.trim() || null,
-      cautionWarning: warning.trim() || null,
-      coverage,
-      doNotTakeWithTags: splitList(doNotTakeWithTags),
-    };
+    const input = built.input;
 
     setBusy(true);
     setError(null);
@@ -990,7 +970,7 @@ function AddStockDialog({ household, definition, people, onClose, onSaved }: {
 }) {
   const { t } = useLocale();
   const [capacity, setCapacity] = useState(
-    definition.defaultPackageCapacity ? formatQuantity(definition.defaultPackageCapacity) : '',
+    definition.defaultPackageCapacity ? quantityInputText(definition.defaultPackageCapacity) : '',
   );
   const [fullPackages, setFullPackages] = useState('1');
   const [opened, setOpened] = useState<string[]>([]);
@@ -1262,7 +1242,7 @@ function RefillDialog({ household, definition, onClose, onSaved }: {
   const { t } = useLocale();
   const policy = definition.refillPolicy;
   const [threshold, setThreshold] = useState(
-    policy?.lowStockThreshold ? formatQuantity(policy.lowStockThreshold) : '',
+    policy?.lowStockThreshold ? quantityInputText(policy.lowStockThreshold) : '',
   );
   const [days, setDays] = useState(policy?.lowStockDays?.toString() ?? '');
   const [refillOn, setRefillOn] = useState(policy?.nextEligibleRefillOn ?? '');
@@ -1422,11 +1402,4 @@ function coverageKey(value: string): MessageKey {
     default:
       return 'coverageUnspecified';
   }
-}
-
-function splitList(value: string): string[] {
-  return value
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item !== '');
 }

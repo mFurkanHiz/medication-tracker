@@ -127,7 +127,7 @@ const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
 export type MedicationDefinitionInput = {
   name: string;
   form: string;
-  unit?: string;
+  unit?: string | null;
   strength?: string | null;
   brand?: string | null;
   manufacturer?: string | null;

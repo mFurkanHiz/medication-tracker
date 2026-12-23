@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { api, type PlanInput } from '@/lib/api';
 import { enumKey, useLocale, type MessageKey, describeError } from '@/lib/i18n';
 import { addDaysIso, laterOf, todayIso } from '@/lib/dates';
-import { formatQuantity, parseQuantity } from '@/lib/quantity';
+import { formatQuantity, parseQuantity, quantityInputText } from '@/lib/quantity';
 import type { TreatmentPlan, Workspace } from '@/lib/types';
 import { unitLabel } from './Today';
 import { Advanced, Badge, Button, Card, Dialog, EmptyState, Field, Input, Notice, Select } from './ui';
@@ -468,7 +468,7 @@ function PlanDialog({ household, workspace, plan, onClose, onSaved }: {
 
   const [personId, setPersonId] = useState(plan?.personId ?? people[0]?.id ?? '');
   const [medicationId, setMedicationId] = useState(plan?.medicationDefinitionId ?? medications[0]?.id ?? '');
-  const [dose, setDose] = useState(plan ? formatQuantity(plan.dose) : '1');
+  const [dose, setDose] = useState(plan ? quantityInputText(plan.dose) : '1');
   const [kind, setKind] = useState(plan?.kind ?? 'Scheduled');
   const [pattern, setPattern] = useState(plan?.pattern ?? 'Daily');
   const [weekdayMask, setWeekdayMask] = useState(plan?.weekdayMask ?? 0);

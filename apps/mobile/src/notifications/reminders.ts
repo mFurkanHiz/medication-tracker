@@ -7,6 +7,7 @@ import type { Translate } from '../lib/i18n';
 import { serialized } from '../lib/serial';
 import { alarmsLostSince, parseBoot, serializeBoot, toBootMark } from './boot';
 import { GUARD_ARMED, alarmsStoppedSince } from './guard';
+import { planSignature, reminderText } from './signature';
 import { armedWrongly, libraryHoldsAll, stillExpected, strays, type ArmedReminder } from './live';
 import {
   canRepeatOnDevice,
@@ -175,7 +176,7 @@ async function reconcileRemindersNow(
   await ensureChannelAsync(t);
 
   const deviceZone = resolveDeviceZone();
-  const signature = signatureFor(plans);
+  const signature = signatureFor(plans, t);
   const previousSignature = await readMeta(db, META.reminderSignature);
   const previousZone = await readMeta(db, META.reminderTimeZone);
   const currentBoot = toBootMark(readNativeBootMark());
@@ -253,8 +254,7 @@ async function reconcileRemindersNow(
 
     const [hour, minute] = parseLocalTime(plan.localTime!);
     const content = {
-      title: t('reminderTitle'),
-      body: `${t('reminderBodyPrefix')} ${plan.medicationName} · ${plan.doseLabel} · ${plan.personName}`,
+      ...reminderText(plan, t),
       data: { planVersionId: plan.planVersionId },
     };
 
@@ -461,26 +461,14 @@ function upcomingInstants(rule: DueRule, zone: string, hour: number, minute: num
 }
 
 /**
- * A stable fingerprint of everything that determines the schedule, so an unchanged
- * plan set costs one string comparison instead of a full reschedule.
+ * A stable fingerprint of everything an armed reminder depends on — its schedule and its
+ * words ({@link planSignature}) — so an unchanged plan set costs one string comparison
+ * instead of a full reschedule.
  */
-function signatureFor(plans: readonly ReminderPlan[]): string {
+function signatureFor(plans: readonly ReminderPlan[], t: Translate): string {
   return plans
     .filter(schedulable)
-    .map((plan) =>
-      [
-        plan.planVersionId,
-        plan.pattern,
-        plan.weekdayMask ?? '',
-        plan.intervalDays ?? '',
-        plan.dayOfMonth ?? '',
-        plan.intervalMonths ?? '',
-        plan.localTime ?? '',
-        plan.effectiveFrom ?? '',
-        plan.effectiveTo ?? '',
-        plan.timeZoneId,
-      ].join(':'),
-    )
+    .map((plan) => planSignature(plan, t))
     .sort()
     .join('|');
 }

@@ -67,9 +67,9 @@ export function formatQuantity(value: Quantity | null | undefined): string {
  * An exact amount as a person would type it back: `20`, `1/2`, `1 2/5`.
  *
  * Editable fields are seeded with this rather than with {@link formatQuantity}, whose
- * `½` and `12/5` (for 7/5) {@link parseQuantity} cannot read back as the same amount: the
- * first blocked the save, the second saved a different number without a word. The phone
- * has the same function (`apps/mobile/src/lib/commands.ts`).
+ * `½` {@link parseQuantity} cannot read back, so a seeded field blocked the save. (Until
+ * 1.2.0 the display form also wrote 7/5 as `12/5`, which saved a different number without
+ * a word.) The phone has the same function (`apps/mobile/src/lib/commands.ts`).
  */
 export function quantityInputText(value: { numerator: number; denominator: number }): string {
   // Reduced first, for the reason formatQuantity gives: an unreduced 4/2 would otherwise

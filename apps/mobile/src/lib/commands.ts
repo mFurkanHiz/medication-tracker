@@ -16,7 +16,7 @@ import type {
 } from './api';
 import type { MessageKey, Translate } from './i18n';
 import { describeSchedule, type PlanShape } from './plans';
-import { compareQuantities, formatQuantity, parseQuantity, type Quantity } from './quantity';
+import { compareQuantities, formatQuantity, parseQuantity, reduce, type Quantity } from './quantity';
 
 /**
  * The commands the phone can queue besides a dose, and the pure parts of handling them:
@@ -729,7 +729,8 @@ export function buildMedication(form: MedicationForm): MedicationOutcome {
  * cannot type back on a phone keyboard and {@link parseQuantity} does not read.
  */
 export function quantityInputText(value: Quantity): string {
-  const { numerator, denominator } = value;
+  // Reduced first, as the web's copy does: 4/2 would otherwise be written `2 0/2`.
+  const { numerator, denominator } = reduce(value.numerator, value.denominator);
   if (denominator === 1) {
     return String(numerator);
   }

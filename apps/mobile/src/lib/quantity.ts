@@ -135,7 +135,8 @@ export function wholeMultiplesOf(balance: Quantity, dose: Quantity): number {
   return Math.floor((balance.numerator * dose.denominator) / (balance.denominator * dose.numerator));
 }
 
-function reduce(numerator: number, denominator: number): Quantity {
+/** Lowest terms, with the sign on the numerator. */
+export function reduce(numerator: number, denominator: number): Quantity {
   if (denominator < 0) {
     numerator = -numerator;
     denominator = -denominator;

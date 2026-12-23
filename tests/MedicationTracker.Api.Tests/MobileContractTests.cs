@@ -300,11 +300,16 @@ public sealed class MobileContractTests
             Assert.Equal(JsonValueKind.Array, activity.GetProperty(stream).ValueKind);
         }
 
-        // Adding the synthetic stock wrote a ledger entry, so the inventory stream has a
-        // row to pin field by field.
-        var entry = activity.GetProperty("inventory").EnumerateArray().First();
-        AssertEveryFieldPresent(entry, ActivityInventoryFields);
-        Assert.Equal("Acquire", entry.GetProperty("entryType").GetString());
+        // Adding the synthetic stock wrote an Acquire entry and the dose a Consume one; the
+        // stream is newest first, so every row is pinned and the Acquire one is found by type.
+        var entries = activity.GetProperty("inventory").EnumerateArray().ToList();
+        foreach (var entry in entries)
+        {
+            AssertEveryFieldPresent(entry, ActivityInventoryFields);
+        }
+
+        Assert.Contains(entries, entry => entry.GetProperty("entryType").GetString() == "Acquire");
+        Assert.Contains(entries, entry => entry.GetProperty("entryType").GetString() == "Consume");
 
         foreach (var row in activity.GetProperty("administrations").EnumerateArray())
         {

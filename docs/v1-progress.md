@@ -16,7 +16,8 @@ reconstructing the product history from a long conversation.
 - Production tracks `main`: every merge deploys by itself, so the live revision is
   whatever `main` last squashed to — `060d093` (PR #68, CI run `38068556628`) as of
   2026-10-10, with migrations 1–18 applied, the API on the confined database role, and
-  `GET /api/version` answering `1.0.1` (the server's behaviour has not changed since the
+  `GET /api/version` answering `1.0.1` until 2026-12-23 and `1.1.0` since then
+  (`docs/releases/v1.1.0.md`; the server's behaviour has not changed since the
   `v1.0.1` cut at `214dee4` except for what the phone needs: PR #64's add-stock key and
   retire no-op, PR #66's restart, assign and lend replays, PR #67's optional client id
   and key on the three creates, PR #68's `versions` list under each workspace plan; the

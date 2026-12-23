@@ -30,8 +30,10 @@ server, the project's single test environment (ADR 0018), has been there since
 **Where this departs from ADR 0017.**
 - **The version number.** Under rule 5, the contract additions of PR #67 and #68 make
   a MINOR change, so the server would have been `v1.1.0` and this release
-  `mobile-v1.1.0`. The server was never re-versioned, and the owner chose the name
-  `mobile-v1.0.1`.
+  `mobile-v1.1.0`. The server was not re-versioned at the time, and the owner chose
+  the name `mobile-v1.0.1`. *(Closed for the server on 2026-12-23: `VERSION` became
+  `1.1.0`, see `docs/releases/v1.1.0.md`. The phone keeps `1.0.1` until parity is
+  complete.)*
 - **Parity.** Rule 3's parity claim is not complete. Editing people, medicines and
   plans, archiving and restoring, count and stock-source corrections, and plan deletion
   are still web-only (see *Known limits*).

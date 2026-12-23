@@ -76,7 +76,10 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
    understands everything the `v1.0.1` server sends for the screens it has. The
    `mobile-v1.0.1` tag is created when a build has been verified on the owner's device —
    done 2026-12-23, on `c495e70`, the build installed and tested on the phone
-   (`docs/releases/mobile-v1.0.1.md`).
+   (`docs/releases/mobile-v1.0.1.md`). The server became `v1.1.0` on 2026-12-23: the
+   additions the phone needed (PRs #64 to #68) are a MINOR change under ADR 0017
+   (`docs/releases/v1.1.0.md`). The phone stays at `1.0.1` until the parity list below is
+   empty for its screens; then it can be `mobile-v1.1.0`.
    Then the plans, stock, people and history surfaces, and later reports, export and
    counting, as their own slices — the owner's priority is closing the gap to the web.
 

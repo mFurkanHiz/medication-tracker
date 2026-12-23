@@ -98,7 +98,9 @@ earlier catalog/package wording.
 
 ## Current milestone
 
-**Owner-accepted V1 is not complete.** The authoritative completion criteria are in
+**Owner-accepted V1 is complete:** accepted on 2026-10-05 and released as `v1.0.1` on
+2026-10-08. Rows 28 and 29 were delivered afterwards as `mobile-v1.0.1` (2026-12-23). The
+authoritative completion criteria are in
 `docs/v1-acceptance.md`; resumable execution state is in `docs/v1-progress.md`.
 
 The `v1.0.0` tag and the live site are a **technical production baseline**, not an
@@ -113,18 +115,23 @@ caution notes and an advisory minimum gap.
 **Mobile is deferred past V1 by owner approval (ADR 0015, 2026-10-04).** The Expo app
 remains in the repository as working infrastructure — SQLite snapshot, durable outbox,
 local reminders, a Today screen that records offline — and stays compiling and migration-
-tested on every commit. It has never run on a physical device and there is no release
-channel to put it on one. Acceptance rows 28 and 29 are recorded `DEFERRED`, not `DONE`:
-**V1 is a web release with mobile infrastructure in place.**
+tested on every commit. At the time there was no release channel to put it on a phone,
+so acceptance rows 28 and 29 were recorded `DEFERRED`, not `DONE`: **V1 (`v1.0.1`) is a
+web release with mobile infrastructure in place.**
+
+**After V1 (2026-12-23):** the offline client reached the owner's phone over USB, passed
+row 29 and row 28's offline, termination and sync checks on the device (row 28's
+lost-response replay and server conflict rest on API tests), and is released as `mobile-v1.0.1`. Rows 28 and 29 are now
+`DONE` (ADR 0015 addendum). What the phone still lacks against the web is listed in
+`docs/mobile-resume-plan.md`.
 
 Server work continues mobile-compatible, and that is enforced rather than intended:
 `MobileContractTests` pins the field set `/workspace` and `/today` must carry for an
 offline client, so removing or renaming one fails CI while additive change stays free.
 
-Remaining V1 work, all of it web or operational: the web accessibility audit (row 34), log
-redaction and rate limiting beyond the auth endpoints (row 37), the owner-approved
-deployment preflight (row 39), a final green CI run (row 38), the owner's visual judgement
-on the web surface (row 30), and the owner's acceptance run (row 40).
+The web and operational rows that remained after the deferral were rows 34, 37, 39, 38,
+30 and 40. All of them were closed before the `v1.0.1` release
+(`docs/v1-acceptance.md`).
 
 No sprint, tag, CI run or deployment may redefine a required V1 item as later work
 without explicit owner approval. Where the owner grants one, it is recorded as `DEFERRED`

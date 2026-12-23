@@ -7,8 +7,10 @@ reconstructing the product history from a long conversation.
 
 - Owner-accepted V1: **COMPLETE, released as `v1.0.1` on 2026-10-08** (release commit
   `214dee4`, CI run `37778332190`; the tag itself is pushed from the owner's computer,
-  because the cloud session may not push tags). The table stands at 38 DONE, 0 PARTIAL, 2 DEFERRED, 0 OPEN; the
-  two DEFERRED rows are the owner's mobile decision (ADR 0015). The owner kept the retired
+  because the cloud session may not push tags). At the release the table stood at 38 DONE, 0 PARTIAL, 2 DEFERRED, 0 OPEN; the
+  two DEFERRED rows were the owner's mobile decision (ADR 0015). They were delivered after
+  V1 as `mobile-v1.0.1` and became `DONE` on 2026-12-23 (ADR 0015 addendum), so the table
+  now stands at 40 DONE. The owner kept the retired
   `v1.0.0` tag untouched (ADR 0017). Release notes: `docs/releases/v1.0.1.md`. `docs/v1-acceptance.md` is the authority on scope; ADR 0013
   explains the rebuild, ADR 0015 the owner-approved mobile deferral.
 - Production tracks `main`: every merge deploys by itself, so the live revision is
@@ -34,7 +36,8 @@ reconstructing the product history from a long conversation.
   export and counting (PR #65), the remaining box and plan decisions (end and restart
   a plan, clear the active box, bring a box back, edit a box, assign, lend and return;
   PR #66), creation of a person, a medicine and a plan (PR #67) and every plan version
-  for the phone's reminders (PR #68) are in, none yet seen on a device; the install
+  for the phone's reminders (PR #68) are in. They have been used on the owner's phone
+  since 2026-10-12 and are released as `mobile-v1.0.1` (2026-12-23). The install
   itself runs from a session on
   the owner's computer (`docs/mobile-device-install.md`), which a cloud session cannot
   do. Plan and progress: `docs/mobile-resume-plan.md`.
@@ -93,13 +96,15 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    tag (one command, at the top of `docs/mobile-device-install.md`), then the install
    per that runbook, then the physical-device acceptance rows (28, 29), then the
    `mobile-v1.0.1` tag.
-   **Where the device work stands, 2026-12-22:** every part of row 29 has now been run on
-   the phone (reboot, force stop, app update, permission, time zone, DST, offline), and
-   PR #72, #73, #74 and #76 are merged. Rows 28 and 29 stay `DEFERRED` in the V1 table:
-   V1 (`v1.0.1`) did not deliver them, and ADR 0015 says the table must keep showing
-   that. How to record the later delivery (an amendment to ADR 0015 and `DONE`, or a
-   note beside `DEFERRED`) and the `mobile-v1.0.1` tag are the owner's decisions; neither
-   is done. Details under *Device evidence* below.
+   **Device work finished, 2026-12-23:** row 29 has been run on the phone in full
+   (reboot, force stop, app update, permission, time zone, DST, offline reminders), and
+   row 28's offline recording, survival of termination and single sync. Row 28's replay
+   after a lost response and its server conflict rest on the API's tests. and PR #72, #73, #74 and #76 are merged. The owner
+   chose (2026-12-23, "1. A, 2. A") to record the later delivery as `DONE`. The record
+   is an addendum to ADR 0015, and the `mobile-v1.0.1` tag is on `c495e70`, the build
+   tested on the phone (release notes `docs/releases/mobile-v1.0.1.md`). V1's own record
+   (`v1.0.1`, 38 DONE and 2 DEFERRED at the release) is kept. Details under *Device
+   evidence* below.
    **Device session, 2026-10-11 (in progress):** `v1.0.1` tag pushed (`a6cb4b8` → `214dee4`).
    Release APK of main `43b2e90` built on the owner's Windows computer and installed over
    USB on a Huawei SNE-LX1 (EMUI 12, Android 10); it replaced a debug build `1.0.0` from
@@ -140,8 +145,8 @@ retire and recreate it, or name the first accepted release `v1.0.1`).
    - **Reboot recovery was not fixed in PR #71** (superseded by PR #72, 2026-12-21, below). An hourly re-arm was drafted in PR #71 and withdrawn
      before merge (2026-12-19 review): on Android 12+ alarms are inexact, so cancelling and
      re-arming after the nominal minute could drop that day's reminder, and two overlapping
-     reconciles could arm everything twice. Rows 28 and 29 stay `DEFERRED` (ADR 0015)
-     and `mobile-v1.0.1` is not tagged.
+     reconciles could arm everything twice. (At that time rows 28 and 29 stayed
+     `DEFERRED` and `mobile-v1.0.1` was not tagged; both changed on 2026-12-23.)
    - **Reboot recovery, 2026-12-20 (PR on `device/reboot-recovery`, not merged until it is
      seen on the phone):** a local native module (`apps/mobile/modules/boot-signal`) reports
      the boot the phone runs in (Android's `Settings.Global.BOOT_COUNT`, with the wall-clock
@@ -1566,10 +1571,11 @@ package name and nothing else.
 Sprints 2 through 7 are closed, each with its report on its Notion sprint page; Sprint 8
 (mobile) is open.
 
-The acceptance table stands at **38 DONE, 0 PARTIAL, 2 DEFERRED, 0 OPEN** of 40 rows.
-`DEFERRED` is an owner decision recorded on a date, not a criterion met: **V1 is a web
-release with mobile infrastructure in place and does not deliver the offline mobile
-client** (ADR 0015). The owner accepted rows 30, 39 and 40 on 2026-10-05; the release
+At the `v1.0.1` release the acceptance table stood at **38 DONE, 0 PARTIAL, 2 DEFERRED,
+0 OPEN** of 40 rows: **V1 is a web release with mobile infrastructure in place and did not
+deliver the offline mobile client** (ADR 0015). The client was delivered afterwards as
+`mobile-v1.0.1` (2026-12-23, ADR 0015 addendum). Rows 28 and 29 are `DONE`, so the table
+now stands at **40 DONE, 0 PARTIAL, 0 DEFERRED, 0 OPEN**. The owner accepted rows 30, 39 and 40 on 2026-10-05; the release
 was cut as `v1.0.1` on 2026-10-08, with the tag's push left to the owner's computer.
 
 **V1 is complete.** What follows is Sprint 8: the phone catching up with the web.

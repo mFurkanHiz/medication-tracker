@@ -6,9 +6,9 @@ The 2026-09-14 `v1.0.0` release is live and passed CI plus production smoke/acce
 
 Owner-accepted V1 is governed by [`v1-acceptance.md`](./v1-acceptance.md). The original approved MVP/V1 scope includes several items that were previously listed below as later Sprint 2/3 work. Those items remain V1 requirements unless the owner explicitly changes scope. Current resumable execution state is in [`v1-progress.md`](./v1-progress.md).
 
-Delivered in the technical baseline includes person-free medication entry, exact full/opened packages, package assignment, category/tag/status filters, and regular/as-needed plans with optional dates, times, named periods and meal relation. Mobile authenticated sync is implemented, but physical-device final acceptance and other V1 gaps remain.
+Delivered in the technical baseline includes person-free medication entry, exact full/opened packages, package assignment, category/tag/status filters, and regular/as-needed plans with optional dates, times, named periods and meal relation. Mobile authenticated sync is implemented, but physical-device final acceptance and other V1 gaps remain *(as of this baseline; see below)*.
 
-**Scope change — 2026-10-04 (ADR 0015).** The owner explicitly moved the mobile client past V1 and kept its infrastructure. The sentence above about physical-device acceptance is therefore now history: V1 is a web release, acceptance rows 28 and 29 are `DEFERRED` rather than outstanding, and the mobile sprint items listed further down this roadmap belong to a later version. The remaining V1 work is web and operational.
+**Scope change — 2026-10-04 (ADR 0015).** The owner explicitly moved the mobile client past V1 and kept its infrastructure. The sentence above about physical-device acceptance is therefore now history: V1 is a web release, acceptance rows 28 and 29 were `DEFERRED` rather than outstanding, and the mobile sprint items listed further down this roadmap belong to a later version. The remaining V1 work was web and operational; V1 was accepted on 2026-10-05 and released as `v1.0.1` on 2026-10-08. **After V1 (2026-12-23):** the mobile client was delivered and verified on the owner's phone and released as `mobile-v1.0.1`; rows 28 and 29 are `DONE` (ADR 0015 addendum).
 
 ## Sprint 0 — Foundation
 
@@ -73,8 +73,8 @@ Recorded from the owner's live-test notes of 2026-10-05, for versions after the 
 the focus stays medication tracking and its reminders. Evaluation in
 `docs/owner-feedback-2026-10-05.md`.
 
-- Reminders on the web — the product's core, currently a mobile responsibility while the
-  mobile client is deferred (ADR 0015). The next planning round picks the delivery path:
+- Reminders on the web — the product's core, a mobile responsibility (deferred with the
+  client by ADR 0015; on the phone since `mobile-v1.0.1`, 2026-12-23). The next planning round picks the delivery path:
   resume mobile, web push from the Next.js app, or both. "Remind N minutes before",
   "remind again" and snooze belong to whichever path is chosen.
 - Vaccine tracking: dated series with boosters, a different shape from a recurrence.

@@ -75,7 +75,9 @@ export async function queuedCommandCount(db: SQLiteDatabase): Promise<number> {
  * rows (the server would list none for a paused plan); a pin moves the badge; marking a
  * box lost or disposed empties it and takes its amount off the medicine's total, as the
  * server's ledger entry will. Added stock has no local shape until the server names the
- * boxes, so it waits as a pending card instead.
+ * boxes, so it waits as a pending card instead. A stock-source correction moves the dose's
+ * amount from one box (or the loose stock) to another and leaves the total alone, as the
+ * server's reversal and re-charge do.
  */
 export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<CommandRow, 'kind' | 'targetId' | 'payload'>): Promise<void> {
   const body = JSON.parse(command.payload) as Record<string, unknown>;
@@ -346,7 +348,11 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
       return;
     }
 
-    case 'inventory.count': {
+    // A correction is reconciled exactly like a count: the server measures each line
+    // against the balance now and sets it to what was typed. Both set values, so applying
+    // one again after a refresh lands on the same numbers.
+    case 'inventory.count':
+    case 'inventory.revise': {
       // The server reconciles each line to what was found: a box line sets that box and
       // moves the medicine's total by the difference; a whole-medicine line sets the
       // total (the ledger entry lands on the loose stock). Done here the same way.
@@ -664,6 +670,121 @@ export async function applyLocalEffect(db: SQLiteDatabase, command: Pick<Command
       await db.runAsync('DELETE FROM plans WHERE id = ?', command.targetId);
       await db.runAsync('DELETE FROM plan_versions WHERE plan_id = ?', command.targetId);
       await db.runAsync('DELETE FROM due_doses WHERE plan_id = ?', command.targetId);
+      return;
+    }
+
+    case 'allocation.correct': {
+      // Idempotent by the allocation row: the move is made once and the row replaced by a
+      // pending one, so a second application finds nothing to move. A refresh writes the
+      // server's row back only while the server has not made the correction; once it has,
+      // the feed lists the replacement instead and nothing is moved twice.
+      const allocation = await db.getFirstAsync<{
+        administrationEventId: string;
+        packageId: string | null;
+        numerator: number;
+        denominator: number;
+      }>(
+        `SELECT administration_event_id AS administrationEventId, package_id AS packageId,
+                quantity_numerator AS numerator, quantity_denominator AS denominator
+           FROM activity_allocations WHERE id = ?`,
+        command.targetId,
+      );
+
+      if (!allocation) {
+        return;
+      }
+
+      const amount: Quantity = { numerator: allocation.numerator, denominator: allocation.denominator };
+      const toPackageId = body.target === 'SpecificPackage' && typeof body.packageId === 'string' ? body.packageId : null;
+      if (toPackageId === allocation.packageId) {
+        return;
+      }
+
+      type Box = { id: string; medicationId: string; ordinal: number; state: string; remainingNumerator: number; remainingDenominator: number };
+      const readBox = (id: string) =>
+        db.getFirstAsync<Box>(
+          `SELECT id, medication_id AS medicationId, ordinal, state,
+                  remaining_numerator AS remainingNumerator, remaining_denominator AS remainingDenominator
+             FROM packages WHERE id = ?`,
+          id,
+        );
+      const inUse = (box: Box | null): box is Box => box !== null && (box.state === 'Sealed' || box.state === 'Opened');
+      const remainingOf = (box: Box): Quantity => ({ numerator: box.remainingNumerator, denominator: box.remainingDenominator });
+
+      // A source the phone cannot see as in use moves nothing: the server refuses that
+      // correction (`source_retired`) and History does not offer it, so the two agree. A
+      // target that would go below zero is likewise the server's refusal to give.
+      const from = allocation.packageId === null ? null : await readBox(allocation.packageId);
+      if (allocation.packageId !== null && !inUse(from)) {
+        return;
+      }
+
+      const to = toPackageId === null ? null : await readBox(toPackageId);
+      if (toPackageId !== null && (!inUse(to) || compareQuantities(remainingOf(to), amount) < 0)) {
+        return;
+      }
+
+      if (toPackageId === null) {
+        // The loose stock is what no sealed or opened box holds; it must cover the amount.
+        const medicationId = from?.medicationId ?? null;
+        const medication = medicationId
+          ? await db.getFirstAsync<{ totalNumerator: number; totalDenominator: number }>(
+              'SELECT total_numerator AS totalNumerator, total_denominator AS totalDenominator FROM medications WHERE id = ?',
+              medicationId,
+            )
+          : null;
+        const boxes = medicationId
+          ? await db.getAllAsync<{ numerator: number; denominator: number }>(
+              `SELECT remaining_numerator AS numerator, remaining_denominator AS denominator
+                 FROM packages WHERE medication_id = ? AND state IN ('Sealed', 'Opened')`,
+              medicationId,
+            )
+          : [];
+        const loose = medication
+          ? subtractQuantity({ numerator: medication.totalNumerator, denominator: medication.totalDenominator }, addQuantities(boxes))
+          : ZERO;
+        if (compareQuantities(loose, amount) < 0) {
+          return;
+        }
+      }
+
+      if (from) {
+        const credited = addQuantities([remainingOf(from), amount]);
+        await db.runAsync(
+          'UPDATE packages SET remaining_numerator = ?, remaining_denominator = ? WHERE id = ?',
+          credited.numerator,
+          credited.denominator,
+          from.id,
+        );
+      }
+
+      if (to) {
+        const charged = subtractQuantity(remainingOf(to), amount);
+        // A sealed box the dose now comes out of is opened, as the server opens it.
+        await db.runAsync(
+          `UPDATE packages SET remaining_numerator = ?, remaining_denominator = ?,
+                               state = CASE state WHEN 'Sealed' THEN 'Opened' ELSE state END
+            WHERE id = ?`,
+          charged.numerator,
+          charged.denominator,
+          to.id,
+        );
+      }
+
+      // The medicine's total is unchanged by construction: the loose stock is the total
+      // less the boxes, so a move between a box and the loose stock conserves it too.
+      await db.runAsync('DELETE FROM activity_allocations WHERE id = ?', command.targetId);
+      await db.runAsync(
+        `INSERT OR REPLACE INTO activity_allocations (
+           id, administration_event_id, package_id, package_label, quantity_numerator, quantity_denominator
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+        `pending:${command.targetId}`,
+        allocation.administrationEventId,
+        toPackageId,
+        to ? to.ordinal : null,
+        amount.numerator,
+        amount.denominator,
+      );
       return;
     }
 

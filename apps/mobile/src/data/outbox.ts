@@ -18,7 +18,7 @@ import {
   type UpdatePackageRequest,
   type UpdatePlanRequest,
 } from '../lib/api';
-import { alreadyDone, carriesKeyInBody, interleave } from '../lib/commands';
+import { alreadyDone, carriesKeyInBody, interleave, type AllocationCorrectionBody } from '../lib/commands';
 import type { Quantity } from '../lib/quantity';
 import { applyLocalEffect, queuedCommandCount, type CommandRow } from './command-queue';
 
@@ -164,6 +164,11 @@ export type CommandInput =
   | { kind: 'package.lend'; targetId: string; medicationId: string; body: { borrowerPersonId: string } }
   | { kind: 'loan.return'; targetId: string; medicationId: string; body: { packageId: string } }
   | { kind: 'inventory.count'; targetId: string; medicationId: null; body: Omit<CountRequest, 'idempotencyKey'> }
+  /**
+   * A count's correction: `targetId` is the accepted count (batch) being revised. Keyed
+   * in the body like a count, because the server knows a resend only by that key.
+   */
+  | { kind: 'inventory.revise'; targetId: string; medicationId: null; body: Omit<CountRequest, 'idempotencyKey'> }
   /** The creates: `targetId` is the new row's id, the phone's own, and travels in the body too. */
   | { kind: 'person.create'; targetId: string; medicationId: null; body: Omit<CreatePersonRequest, 'idempotencyKey'> }
   | { kind: 'medication.create'; targetId: string; medicationId: string; body: Omit<CreateMedicationRequest, 'idempotencyKey'> }
@@ -182,7 +187,13 @@ export type CommandInput =
    * is a no-op on the server.
    */
   | { kind: 'plan.update'; targetId: string; medicationId: string; body: UpdatePlanRequest }
-  | { kind: 'plan.delete'; targetId: string; medicationId: string; body: Record<string, never> };
+  | { kind: 'plan.delete'; targetId: string; medicationId: string; body: Record<string, never> }
+  /**
+   * A dose's stock-source correction: `targetId` is the allocation being moved. Not keyed
+   * in the body: a resend after a lost answer finds the allocation already replaced by one
+   * drawing from the same source, and the server answers it as the correction made.
+   */
+  | { kind: 'allocation.correct'; targetId: string; medicationId: string; body: AllocationCorrectionBody };
 
 /**
  * Queues a command and applies what it will do to the cached snapshot, in one
@@ -191,7 +202,7 @@ export type CommandInput =
  */
 export async function enqueueCommand(db: SQLiteDatabase, input: CommandInput, now: string): Promise<string> {
   const idempotencyKey = Crypto.randomUUID();
-  // Added stock, a count and the creates are the commands the server cannot tell apart
+  // Added stock, a count, its correction and the creates are the commands the server cannot tell apart
   // from a second one on its own, so for them the key travels in the body as well.
   const payload = JSON.stringify(carriesKeyInBody(input.kind) ? { ...input.body, idempotencyKey } : input.body);
 
@@ -380,6 +391,9 @@ async function sendCommand(
       case 'inventory.count':
         await api.countStock(config, householdId, body as CountRequest);
         break;
+      case 'inventory.revise':
+        await api.reviseCount(config, householdId, row.targetId, body as CountRequest);
+        break;
       case 'plan.end':
         await api.endPlan(config, householdId, row.targetId, body as { endsOn: string });
         break;
@@ -437,6 +451,13 @@ async function sendCommand(
       case 'plan.delete':
         await api.deletePlan(config, householdId, row.targetId);
         break;
+      case 'allocation.correct': {
+        // The dose's id and the box's ordinal ride along for the route and the queue's
+        // wording; the server's body is the rest.
+        const { administrationId, packageLabel: _label, ...correction } = body as AllocationCorrectionBody;
+        await api.correctAllocation(config, householdId, administrationId, row.targetId, correction);
+        break;
+      }
       default:
         // A kind this build does not know cannot be sent; shown rather than retried forever.
         await markRefused(db, row.idempotencyKey, 'unknown_command', 0, now);

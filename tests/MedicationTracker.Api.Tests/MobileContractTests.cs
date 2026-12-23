@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Net;
 using System.Text.Json;
+using MedicationTracker.Api.Modules.Administrations;
 using MedicationTracker.Api.Modules.Audit;
 using Microsoft.EntityFrameworkCore;
 
@@ -258,7 +259,13 @@ public sealed class MobileContractTests
     [
         "id", "personId", "medicationDefinitionId", "outcome", "stockSource", "actualQuantity",
         "scheduledFor", "occurredAt", "recordedAt", "latenessMinutes",
+
+        // Read since mobile schema v11: a dose's active allocations, to correct its source.
+        "allocations",
     ];
+
+    /// <summary>One active allocation of a dose, as the phone caches it (mobile schema v11).</summary>
+    private static readonly string[] ActivityAllocationFields = ["id", "packageId", "packageLabel", "quantity"];
 
     private static readonly string[] ActivityCorrectionFields =
     [
@@ -274,6 +281,15 @@ public sealed class MobileContractTests
         var (person, definition) = await SyntheticHouseholdAsync(client, household);
 
         await PlanAsync(client, household, person, definition);
+
+        // One tracked dose, so a dose row and its allocation have fields to pin.
+        await client.PostOk($"/api/households/{household}/administrations", new
+        {
+            personId = person,
+            medicationDefinitionId = definition,
+            outcome = "ExtraDose",
+            actualQuantityNumerator = 1,
+        });
 
         var activity = await client.GetOk($"/api/households/{household}/activity");
 
@@ -293,7 +309,14 @@ public sealed class MobileContractTests
         foreach (var row in activity.GetProperty("administrations").EnumerateArray())
         {
             AssertEveryFieldPresent(row, ActivityAdministrationFields);
+            Assert.Equal(JsonValueKind.Array, row.GetProperty("allocations").ValueKind);
         }
+
+        var dose = Assert.Single(activity.GetProperty("administrations").EnumerateArray());
+        var allocation = Assert.Single(dose.GetProperty("allocations").EnumerateArray());
+        AssertEveryFieldPresent(allocation, ActivityAllocationFields);
+        Assert.Equal(1, allocation.GetProperty("packageLabel").GetInt32());
+        Assert.Equal("1", allocation.GetProperty("quantity").Quantity());
 
         foreach (var row in activity.GetProperty("allocationCorrections").EnumerateArray())
         {
@@ -948,6 +971,280 @@ public sealed class MobileContractTests
         // And the workspace reads back exactly as it did before the save.
         var after = await client.GetOk($"/api/households/{household}/workspace");
         Assert.Equal(row.GetRawText(), Assert.Single(after.GetProperty("medications").EnumerateArray()).GetRawText());
+    }
+
+    /// <summary>Every field the phone caches from a past count (mobile part 11, in <c>snapshot_meta</c>).</summary>
+    private static readonly string[] CountSessionFields =
+    [
+        "id", "revisionNumber", "previousBatchId", "acceptedAt", "accountId", "isRevisable", "lines",
+    ];
+
+    private static readonly string[] CountSessionLineFields =
+    [
+        "id", "medicationDefinitionId", "packageId", "packageLabel", "before", "observed", "adjustment",
+    ];
+
+    /// <summary>
+    /// The phone queues a count's correction offline and resends it with the same key when
+    /// an answer is lost. The resend is the same revision, never a second one — even after
+    /// somebody else has revised the phone's revision in the meantime, because the receipt
+    /// is read before the stale check. A new correction of a superseded count is refused
+    /// as stale, which the phone shows; an unknown count is a 404.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task A_replayed_count_correction_is_one_revision_and_a_correction_elsewhere_is_refused_as_stale()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+        var (_, definition) = await SyntheticHouseholdAsync(client, household);
+        var sessionsPath = $"/api/households/{household}/inventory/count-sessions";
+        string RevisionsPath(Guid batch) => $"{sessionsPath}/{batch}/revisions";
+        await using var db = harness.NewDbContext();
+
+        object Count(string key, long numerator, long denominator = 1) => new
+        {
+            idempotencyKey = key,
+            lines = new[] { new { medicationDefinitionId = definition, observedNumerator = numerator, observedDenominator = denominator } },
+            note = (string?)null,
+        };
+
+        Task<int> BatchesAsync() => db.InventoryCountBatches.AsNoTracking().CountAsync(b => b.HouseholdId == household);
+        Task<int> AdjustmentsAsync() => db.LedgerEntries.AsNoTracking().CountAsync(
+            e => e.MedicationDefinitionId == definition && e.EntryType == Domain.Inventory.LedgerEntryType.CountAdjustment);
+        async Task<string> TotalAsync() =>
+            (await client.GetOk($"/api/households/{household}/inventory/{definition}")).GetProperty("total").Quantity();
+
+        var original = (await client.PostOk(sessionsPath, Count(Guid.NewGuid().ToString(), 18))).GetProperty("batchId").GetGuid();
+
+        // The read the phone caches, field by field.
+        var listed = await client.GetOk(sessionsPath);
+        var session = Assert.Single(listed.GetProperty("sessions").EnumerateArray());
+        AssertEveryFieldPresent(session, CountSessionFields);
+        AssertEveryFieldPresent(Assert.Single(session.GetProperty("lines").EnumerateArray()), CountSessionLineFields);
+        Assert.True(session.GetProperty("isRevisable").GetBoolean());
+
+        // The phone's correction, sent twice: one revision, the same answer, one ledger entry.
+        var phoneKey = Guid.NewGuid().ToString();
+        var first = await client.PostOk(RevisionsPath(original), Count(phoneKey, 35, 2));
+        var second = await client.PostOk(RevisionsPath(original), Count(phoneKey, 35, 2));
+        Assert.False(first.GetProperty("replayed").GetBoolean());
+        Assert.Equal(2, first.GetProperty("revisionNumber").GetInt32());
+        Assert.True(second.GetProperty("replayed").GetBoolean());
+        var revision = first.GetProperty("batchId").GetGuid();
+        Assert.Equal(revision, second.GetProperty("batchId").GetGuid());
+        Assert.Equal(2, await BatchesAsync());
+        Assert.Equal(2, await AdjustmentsAsync());
+        Assert.Equal("35/2", await TotalAsync());
+
+        // Somebody else corrects the phone's revision; then the phone's answer is lost once
+        // more and it resends. Still its own revision, not a stale refusal.
+        var third = await client.PostOk(RevisionsPath(revision), Count(Guid.NewGuid().ToString(), 17));
+        Assert.Equal(3, third.GetProperty("revisionNumber").GetInt32());
+        var resent = await client.PostOk(RevisionsPath(original), Count(phoneKey, 35, 2));
+        Assert.True(resent.GetProperty("replayed").GetBoolean());
+        Assert.Equal(revision, resent.GetProperty("batchId").GetGuid());
+        Assert.Equal(3, await BatchesAsync());
+        Assert.Equal(3, await AdjustmentsAsync());
+        Assert.Equal("17", await TotalAsync());
+
+        // A new correction of a count already superseded is refused, and changes nothing.
+        var stale = await client.PostAsJsonAsync(RevisionsPath(revision), Count(Guid.NewGuid().ToString(), 5));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("stale_revision", await stale.RefusalCode());
+        Assert.Equal(3, await BatchesAsync());
+        Assert.Equal("17", await TotalAsync());
+
+        // Only the newest link is offered for correcting.
+        var chain = (await client.GetOk(sessionsPath)).GetProperty("sessions").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("id").GetGuid(), row => row.GetProperty("isRevisable").GetBoolean());
+        Assert.False(chain[original]);
+        Assert.False(chain[revision]);
+        Assert.True(chain[third.GetProperty("batchId").GetGuid()]);
+
+        // A count the household never had is a plain 404.
+        var unknown = await client.PostAsJsonAsync(RevisionsPath(Guid.NewGuid()), Count(Guid.NewGuid().ToString(), 5));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // A note longer than the ledger's reason holds is refused before anything is written,
+        // on a plain count and on the correction route the phone's inventory.revise uses
+        // (sent to the newest link, which would otherwise be accepted).
+        object LongNote() => new
+        {
+            idempotencyKey = Guid.NewGuid().ToString(),
+            lines = new[] { new { medicationDefinitionId = definition, observedNumerator = 5L, observedDenominator = 1L } },
+            note = new string('x', 201),
+        };
+
+        var longNote = await client.PostAsJsonAsync(sessionsPath, LongNote());
+        Assert.Equal(HttpStatusCode.BadRequest, longNote.StatusCode);
+        Assert.Equal("too_long", await longNote.ValidationCode("note"));
+
+        var longRevisionNote = await client.PostAsJsonAsync(RevisionsPath(third.GetProperty("batchId").GetGuid()), LongNote());
+        Assert.Equal(HttpStatusCode.BadRequest, longRevisionNote.StatusCode);
+        Assert.Equal("too_long", await longRevisionNote.ValidationCode("note"));
+        Assert.Equal(3, await BatchesAsync());
+        Assert.Equal("17", await TotalAsync());
+    }
+
+    /// <summary>
+    /// The phone queues a stock-source correction offline and resends it when the answer is
+    /// lost. The resend finds its allocation superseded by one that already draws from the
+    /// box it asks for, and is answered as the correction already made: the same
+    /// allocation, nothing written twice, even after the target box was marked lost since.
+    /// The activity feed lists only active allocations, so the phone sees the replacement
+    /// instead of the one it corrected. A different source asked for on the superseded
+    /// allocation is still refused; so is moving a dose out of a box retired since
+    /// (<c>source_retired</c>), and an over-long reason is refused up front rather than
+    /// failing the ledger insert. A correction onto the loose stock replays the same way.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task The_stock_source_correction_the_phone_queues_can_be_replayed()
+    {
+        await using var harness = new ApiTestHarness();
+        var (client, household) = await harness.NewHouseholdAsync();
+        var (person, definition) = await SyntheticHouseholdAsync(client, household);
+        await using var db = harness.NewDbContext();
+
+        // One dose from Box 1, then a second box arrives: Box 1 holds 19, Box 2 holds 20.
+        var dose = await client.PostOk($"/api/households/{household}/administrations", new
+        {
+            personId = person,
+            medicationDefinitionId = definition,
+            outcome = "ExtraDose",
+            actualQuantityNumerator = 1,
+        });
+        var administration = dose.GetProperty("administrationEventId").GetGuid();
+        var original = Assert.Single(dose.GetProperty("allocations").EnumerateArray()).GetProperty("allocationId").GetGuid();
+
+        await client.PostOk($"/api/households/{household}/inventory/{definition}/stock", new
+        {
+            fullPackages = 1,
+            capacityNumerator = 20,
+            capacityDenominator = 1,
+            openedPackages = Array.Empty<object>(),
+            idempotencyKey = Guid.NewGuid().ToString(),
+        });
+
+        async Task<Dictionary<int, (Guid Id, string Remaining)>> BoxesAsync()
+        {
+            var inventory = await client.GetOk($"/api/households/{household}/inventory/{definition}");
+            return inventory.GetProperty("packages").EnumerateArray().ToDictionary(
+                box => box.GetProperty("ordinal").GetInt32(),
+                box => (box.GetProperty("id").GetGuid(), box.GetProperty("remaining").Quantity()));
+        }
+
+        async Task<string> TotalAsync() =>
+            (await client.GetOk($"/api/households/{household}/inventory/{definition}")).GetProperty("total").Quantity();
+
+        var boxTwo = (await BoxesAsync())[2].Id;
+        Assert.Equal("39", await TotalAsync());
+
+        var correctionPath = $"/api/households/{household}/administrations/{administration}/allocations/{original}/correction";
+        var toBoxTwo = new { target = "SpecificPackage", packageId = boxTwo, reason = "synthetic: the other box" };
+
+        // The same correction, twice: the same allocation, the second marked as a replay.
+        var first = await client.PostOk(correctionPath, toBoxTwo);
+        var second = await client.PostOk(correctionPath, toBoxTwo);
+        Assert.False(first.GetProperty("replayed").GetBoolean());
+        Assert.True(second.GetProperty("replayed").GetBoolean());
+        var replacement = first.GetProperty("allocationId").GetGuid();
+        Assert.Equal(replacement, second.GetProperty("allocationId").GetGuid());
+        Assert.Equal(2, second.GetProperty("packageLabel").GetInt32());
+        Assert.Equal("1", second.GetProperty("quantity").Quantity());
+
+        // Written once: the consume, one reversal, one re-charge, one correction row.
+        Assert.Equal(3, await db.LedgerEntries.AsNoTracking().CountAsync(e => e.AdministrationEventId == administration));
+        Assert.Equal(1, await db.AllocationCorrections.AsNoTracking().CountAsync(c => c.AdministrationEventId == administration));
+        var boxes = await BoxesAsync();
+        Assert.Equal("20", boxes[1].Remaining);
+        Assert.Equal("19", boxes[2].Remaining);
+        Assert.Equal("39", await TotalAsync());
+
+        // The feed lists the replacement, never the superseded allocation.
+        var activity = await client.GetOk($"/api/households/{household}/activity");
+        var listed = activity.GetProperty("administrations").EnumerateArray()
+            .Single(row => row.GetProperty("id").GetGuid() == administration);
+        var active = Assert.Single(listed.GetProperty("allocations").EnumerateArray());
+        AssertEveryFieldPresent(active, ActivityAllocationFields);
+        Assert.Equal(replacement, active.GetProperty("id").GetGuid());
+        Assert.Equal(boxTwo, active.GetProperty("packageId").GetGuid());
+
+        // Box 2 is marked lost since; the resend still answers as the correction made.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(
+            $"/api/households/{household}/inventory/packages/{boxTwo}/retire",
+            new { state = "Lost", reason = "synthetic reason" })).StatusCode);
+        var afterLoss = await client.PostOk(correctionPath, toBoxTwo);
+        Assert.True(afterLoss.GetProperty("replayed").GetBoolean());
+        Assert.Equal(replacement, afterLoss.GetProperty("allocationId").GetGuid());
+        Assert.Equal(1, await db.AllocationCorrections.AsNoTracking().CountAsync(c => c.AdministrationEventId == administration));
+
+        // A different source on the superseded allocation is a conflict to show.
+        var elsewhere = await client.PostAsJsonAsync(correctionPath, new { target = "LooseStock", packageId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.Conflict, elsewhere.StatusCode);
+        Assert.Equal("allocation_not_active", await elsewhere.RefusalCode());
+
+        // The replacement now draws from a lost box. Losing it wrote off what it held, so
+        // crediting the dose back to it would count a tablet that is gone: refused, and the
+        // phone does not offer it.
+        var replacementPath = $"/api/households/{household}/administrations/{administration}/allocations/{replacement}/correction";
+        var fromLostBox = await client.PostAsJsonAsync(replacementPath, new
+        {
+            target = "SpecificPackage",
+            packageId = boxes[1].Id,
+            reason = (string?)null,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, fromLostBox.StatusCode);
+        Assert.Equal("source_retired", await fromLostBox.RefusalCode());
+        Assert.Equal(1, await db.AllocationCorrections.AsNoTracking().CountAsync(c => c.AdministrationEventId == administration));
+        Assert.Equal("20", (await BoxesAsync())[1].Remaining);
+
+        // A reason longer than the ledger holds is refused before anything is written.
+        var tooLong = await client.PostAsJsonAsync(replacementPath, new
+        {
+            target = "LooseStock",
+            packageId = (Guid?)null,
+            reason = new string('x', AdministrationEndpoints.MaximumCorrectionReasonLength + 1),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Equal("too_long", await tooLong.ValidationCode("reason"));
+        Assert.Equal(1, await db.AllocationCorrections.AsNoTracking().CountAsync(c => c.AdministrationEventId == administration));
+
+        // A correction onto the loose stock, sent twice. A second dose comes out of Box 1
+        // (Box 2 is lost, nothing is loose yet); then a whole-medicine count finds five more
+        // than recorded, which lands on the loose stock.
+        var secondDose = await client.PostOk($"/api/households/{household}/administrations", new
+        {
+            personId = person,
+            medicationDefinitionId = definition,
+            outcome = "ExtraDose",
+            actualQuantityNumerator = 1,
+        });
+        var secondAdministration = secondDose.GetProperty("administrationEventId").GetGuid();
+        var secondAllocation = Assert.Single(secondDose.GetProperty("allocations").EnumerateArray());
+        Assert.Equal(boxes[1].Id, secondAllocation.GetProperty("packageId").GetGuid());
+        Assert.Equal("19", await TotalAsync());
+
+        await client.PostOk($"/api/households/{household}/inventory/count-sessions", new
+        {
+            idempotencyKey = Guid.NewGuid().ToString(),
+            lines = new[] { new { medicationDefinitionId = definition, observedNumerator = 24L, observedDenominator = 1L } },
+            note = (string?)null,
+        });
+        Assert.Equal("24", await TotalAsync());
+
+        var toLoosePath = $"/api/households/{household}/administrations/{secondAdministration}" +
+                          $"/allocations/{secondAllocation.GetProperty("allocationId").GetGuid()}/correction";
+        var toLoose = new { target = "LooseStock", packageId = (Guid?)null, reason = (string?)null };
+        var looseFirst = await client.PostOk(toLoosePath, toLoose);
+        var looseSecond = await client.PostOk(toLoosePath, toLoose);
+        Assert.False(looseFirst.GetProperty("replayed").GetBoolean());
+        Assert.True(looseSecond.GetProperty("replayed").GetBoolean());
+        Assert.Equal(looseFirst.GetProperty("allocationId").GetGuid(), looseSecond.GetProperty("allocationId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, looseSecond.GetProperty("packageId").ValueKind);
+        Assert.Equal("1", looseSecond.GetProperty("quantity").Quantity());
+        Assert.Equal(1, await db.AllocationCorrections.AsNoTracking().CountAsync(c => c.AdministrationEventId == secondAdministration));
+        Assert.Equal("20", (await BoxesAsync())[1].Remaining);
+        Assert.Equal("24", await TotalAsync());
     }
 
     /// <summary>

@@ -223,7 +223,64 @@ the owner's phone and released as `mobile-v1.0.1`; on 2026-12-23 they became `DO
       alarms.
     - Found: Android capitalises the dialog's button as `PLANI SIL`, not `PLANI SİL`.
       This is cosmetic and is in the Backlog.
-- **Still web-only:** correcting a count or a dose's stock source.
+- **Sprint 8, part 11, 2026-12-23:** an accepted count and a dose's stock source can be
+  corrected on the phone, through the outbox, and Android dialog buttons keep their
+  translated case.
+  - **Dialog buttons.** Android upper-cased alert buttons in the device's locale, not the
+    app's, so "Planı sil" read `PLANI SIL`. A config plugin
+    (`apps/mobile/plugins/with-alert-buttons-as-written.js`, registered in `app.json`)
+    gives the dialog theme buttons with `textAllCaps` off, in both the app and the
+    framework attribute; the buttons now read as translated. It is applied at
+    `expo prebuild`, so a checkout that already has `android/` needs
+    `npx expo prebuild --platform android` once. A unit test pins the styles, that the
+    plugin is idempotent on its own output, and that it is registered.
+  - **Past counts.** Every sync caches the server's newest 20 counts in `snapshot_meta`
+    (no schema change); when only that read fails, the refresh still lands and the last
+    list stays. The counting sheet lists them below the form, in the web's words: the
+    time, the revision badge, "a newer revision exists", and each row's before → counted
+    with the difference or "count matched".
+  - **Correcting a count.** Only the newest link of a chain offers "Correct". The form is
+    prefilled with what was recorded, as exact text, and only with what the sheet shows:
+    a box line while the box is still sealed or opened, a whole line unless the same
+    count counted that medicine box by box. Anything else is left out and the sheet says
+    so. (The web prefills hidden rows too; a separate fix.) The correction is queued as
+    `inventory.revise` with its key in the body and applied to the stock like a count. A
+    correction queued here has no id yet, so its count shows as waiting and cannot be
+    corrected again until it syncs.
+  - **Someone else corrected first:** the server refuses with `stale_revision`, shown
+    in the web's words; the next refresh brings the newer link. A resend after a lost
+    answer is answered as the same revision, even after a third party revised it:
+    the receipt is read before the stale check. No server change; `MobileContractTests`
+    pins it.
+  - **A dose's stock source.** History offers "Correct the stock source" on a dose that
+    drew on tracked stock. The sheet (the web dialog's fields) lists the dose's
+    allocations, the boxes it may move to (sealed or opened, not in someone else's
+    hands; one too small is shown disabled) and the loose stock, and a reason. The
+    phone refuses what the server would: no box, the same source, a target that does
+    not hold the whole amount (compared exactly). Queued as `allocation.correct`; the
+    phone moves the amount between the two boxes at once and leaves the total alone,
+    then shows the dose as waiting.
+  - **Schema v11** caches each listed dose's active allocations
+    (`activity_allocations`, empty until the next sync after the upgrade). The queued
+    move replaces the row with a `pending:` one, so applying it again moves nothing;
+    once the server has made the correction, the feed lists the replacement instead.
+  - **On the server**, `/activity` lists each dose's active allocations. A correction
+    sent again finds its allocation superseded by an active one on the requested
+    source and is answered as made (`replayed: true`), with nothing written; a box
+    marked lost since does not change that. A different source asked for on a
+    superseded allocation is still refused as `allocation_not_active`. A correction
+    reason or a count note longer than the ledger's 200 characters is now a 400, not a
+    500 that a phone would retry forever. `MobileContractTests` pins all of it.
+  - **Deploy the server first:** an older server lists no allocations, so the phone
+    offers no correction; with allocations but no replay rule, a resend after a lost
+    answer would show as refused.
+  - **Tests.** Unit tests for the seed, the delta, the correction request, the refusal
+    codes and both new kinds; a Node SQLite test for the two local effects (applied
+    twice, and over a refresh before and after the server made the correction).
+  - **Not yet seen on a device.**
+- **Still web-only:** nothing the web decides about existing records. The Today screen
+  does not offer the stock-source correction yet (History does), and counts older than
+  the newest 20 are listed on the web only.
 
 ## Known gap, closed (PR #68)
 

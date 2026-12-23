@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, api, type CountLineInput } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
+import { buildCountLines } from '@/lib/counting';
 import { useLocale, describeError } from '@/lib/i18n';
-import { formatQuantity, parseQuantity } from '@/lib/quantity';
+import { formatQuantity, quantityInputText } from '@/lib/quantity';
 import type { CountSession, MedicationDefinition, Workspace } from '@/lib/types';
 import { Advanced, Badge, Button, Card, EmptyState, Field, Input, Notice, Spinner, Textarea } from './ui';
 
@@ -33,6 +34,8 @@ export function Counting({ household, workspace, onChanged }: {
   const [byPackage, setByPackage] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState('');
   const [revising, setRevising] = useState<CountSession | null>(null);
+  // What a correction was prefilled with, so a row left unchanged is not sent back.
+  const [seed, setSeed] = useState<Entries>({});
   const [sessions, setSessions] = useState<CountSession[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,50 +79,18 @@ export function Counting({ household, workspace, onChanged }: {
     setByPackage({});
     setNote('');
     setRevising(null);
-  };
-
-  /**
-   * Turns what was typed into exact lines, refusing the whole submission if any single
-   * entry cannot be read. A count that silently dropped one unreadable row would write
-   * a reconciliation the user did not agree to.
-   */
-  const buildLines = (): CountLineInput[] | 'invalid' => {
-    const lines: CountLineInput[] = [];
-
-    for (const [key, raw] of Object.entries(entries)) {
-      if (raw.trim() === '') {
-        continue;
-      }
-
-      const parsed = parseQuantity(raw);
-      if (!parsed || parsed.numerator < 0) {
-        return 'invalid';
-      }
-
-      const [definitionId, packageId] = key.split(':');
-      lines.push({
-        medicationDefinitionId: definitionId,
-        observedNumerator: parsed.numerator,
-        observedDenominator: parsed.denominator,
-        ...(packageId ? { packageId } : {}),
-      });
-    }
-
-    return lines;
+    setSeed({});
   };
 
   const submit = async () => {
-    const lines = buildLines();
+    const outcome = buildCountLines(entries, revising ? seed : undefined);
 
-    if (lines === 'invalid') {
-      setError(t('countingInvalidAmount'));
+    if (!outcome.ok) {
+      setError(t(outcome.error));
       return;
     }
 
-    if (lines.length === 0) {
-      setError(t('countingNothingEntered'));
-      return;
-    }
+    const { lines } = outcome;
 
     setBusy(true);
     setError(null);
@@ -148,6 +119,7 @@ export function Counting({ household, workspace, onChanged }: {
       // puts the newest link in front of the user instead of leaving them retrying.
       if (caught instanceof ApiError && caught.code === 'stale_revision') {
         setRevising(null);
+        setSeed({});
         await load();
       }
     } finally {
@@ -162,20 +134,22 @@ export function Counting({ household, workspace, onChanged }: {
     setNote('');
 
     // Prefilled with what was recorded, because a correction is usually a small change
-    // to it rather than a fresh count.
+    // to it rather than a fresh count. Written as a person would type it back, so a row
+    // left alone compares equal and is not sent (see buildCountLines).
     const prefilled: Entries = {};
     const packaged: Record<string, boolean> = {};
 
     for (const line of session.lines) {
       if (line.packageId) {
-        prefilled[packageKey(line.medicationDefinitionId, line.packageId)] = line.observed.display;
+        prefilled[packageKey(line.medicationDefinitionId, line.packageId)] = quantityInputText(line.observed);
         packaged[line.medicationDefinitionId] = true;
       } else {
-        prefilled[line.medicationDefinitionId] = line.observed.display;
+        prefilled[line.medicationDefinitionId] = quantityInputText(line.observed);
       }
     }
 
     setEntries(prefilled);
+    setSeed(prefilled);
     setByPackage(packaged);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -193,7 +167,7 @@ export function Counting({ household, workspace, onChanged }: {
         {revising ? (
           <Notice tone="warning">
             {t('countingCorrecting')} · {moment(revising.acceptedAt)} —{' '}
-            {t('countingCorrectingHint')}
+            {t('countingCorrectingHint')} {t('countingCorrectionChangedOnly')}
           </Notice>
         ) : null}
 

@@ -6,15 +6,16 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  * Two kinds of table live here and they are not interchangeable:
  *
  *  - **Snapshot tables** (`people`, `medications`, `packages`, `plans`, `plan_versions`,
- *    `due_doses`, `activity_entries`) are a cache of what the server last said. They are replaced wholesale on every
- *    refresh and nothing is ever lost by discarding them.
+ *    `due_doses`, `activity_entries`, `activity_allocations`) are a cache of what the server
+ *    last said. They are replaced wholesale on every refresh and nothing is ever lost by
+ *    discarding them.
  *  - **Local tables** (`local_doses`, `outbox`, `commands`, `rejections`, `reminders`) hold
  *    what this device knows and the server may not. They are authoritative until the
  *    server acknowledges them and are never dropped by a refresh.
  */
 
 /** Bumped only for a change that needs a migration; see {@link migrateDatabase}. */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /**
  * The database file name.
@@ -76,6 +77,9 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
     }
     if (version < 10) {
       await db.execAsync(MIGRATE_9_TO_10);
+    }
+    if (version < 11) {
+      await db.execAsync(MIGRATE_10_TO_11);
     }
   }
 
@@ -267,6 +271,20 @@ CREATE TABLE activity_entries (
 );
 
 CREATE INDEX ix_activity_recorded ON activity_entries (kind, recorded_at);
+
+-- Where each listed dose was drawn from: its active allocations, one row per box or the
+-- loose stock, so a dose's stock source can be corrected. A correction queued here
+-- replaces its row with one under a 'pending:' id until the server lists the new one.
+CREATE TABLE activity_allocations (
+  id TEXT PRIMARY KEY,
+  administration_event_id TEXT NOT NULL,
+  package_id TEXT,
+  package_label INTEGER,
+  quantity_numerator INTEGER NOT NULL,
+  quantity_denominator INTEGER NOT NULL CHECK(quantity_denominator > 0)
+);
+
+CREATE INDEX ix_activity_allocations_administration ON activity_allocations (administration_event_id);
 
 -- --------------------------------------------------------------------- local ----
 -- Survives every refresh. Authoritative until the server acknowledges it.
@@ -535,6 +553,25 @@ ALTER TABLE plans ADD COLUMN instructions TEXT;
 ALTER TABLE plans ADD COLUMN details_cached INTEGER NOT NULL DEFAULT 0;
 `;
 
+/**
+ * v10 → v11: where each listed dose was drawn from, so its stock source can be corrected.
+ *
+ * A new snapshot table, empty until the next sync fills it; nothing a phone already
+ * holds is touched. Until that sync no dose offers a correction.
+ */
+const MIGRATE_10_TO_11 = `
+CREATE TABLE activity_allocations (
+  id TEXT PRIMARY KEY,
+  administration_event_id TEXT NOT NULL,
+  package_id TEXT,
+  package_label INTEGER,
+  quantity_numerator INTEGER NOT NULL,
+  quantity_denominator INTEGER NOT NULL CHECK(quantity_denominator > 0)
+);
+
+CREATE INDEX ix_activity_allocations_administration ON activity_allocations (administration_event_id);
+`;
+
 /** Keys used in {@link snapshot_meta}. */
 export const META = {
   lastSyncedAt: 'lastSyncedAt',
@@ -551,6 +588,8 @@ export const META = {
   autostartNoteDismissed: 'autostartNoteDismissed',
   /** The last reports the server answered with, so the screen has something offline. */
   reportsCache: 'reportsCache',
+  /** The newest accepted counts the server listed, so past counts and their correction work offline. */
+  countSessions: 'countSessions',
 } as const;
 
 export async function readMeta(db: SQLiteDatabase, key: string): Promise<string | null> {

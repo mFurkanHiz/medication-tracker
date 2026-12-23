@@ -18,6 +18,9 @@ namespace MedicationTracker.Api.Modules.Administrations;
 /// </summary>
 public static class AdministrationEndpoints
 {
+    /// <summary>The ledger's reason column, which a correction's reason is written to.</summary>
+    public const int MaximumCorrectionReasonLength = 200;
+
     public static IEndpointRouteBuilder MapAdministrationEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var api = endpoints.MapGroup("/api/households/{householdId:guid}");
@@ -321,12 +324,20 @@ public static class AdministrationEndpoints
                 return ApiResults.Invalid("target", "invalid");
             }
 
+            // The reason is written to both ledger entries, whose column holds 200
+            // characters. Refused here rather than failing the insert: a 500 is a fault the
+            // phone retries forever, blocking its ordered queue.
+            if (request.Reason is { Length: > MaximumCorrectionReasonLength })
+            {
+                return ApiResults.Invalid("reason", "too_long");
+            }
+
             var accountId = HouseholdAccess.RequireAccountId(context);
 
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await InventoryReader.LockHouseholdAsync(db, householdId, ct);
 
-            var (outcome, refusal, result) = await AdministrationService.CorrectAllocationAsync(
+            var (outcome, refusal, result, replayed) = await AdministrationService.CorrectAllocationAsync(
                 db,
                 new CorrectAllocationCommand(
                     householdId, administrationId, allocationId, target,
@@ -352,6 +363,10 @@ public static class AdministrationEndpoints
                 result.PackageId,
                 packageLabel = result.PackageOrdinal,
                 quantity = InventoryEndpoints.Quantity(result.Quantity),
+
+                // True when this answers a correction already made (a resend after a lost
+                // answer); nothing was written for it.
+                replayed,
             });
         });
 
@@ -580,6 +595,7 @@ public static class AdministrationEndpoints
         AllocationCorrectionRefusal.TargetHasInsufficientStock => "target_insufficient_stock",
         AllocationCorrectionRefusal.TargetNotEligible => "target_not_eligible",
         AllocationCorrectionRefusal.AdministrationIsUntracked => "administration_untracked",
+        AllocationCorrectionRefusal.SourceRetired => "source_retired",
         _ => "refused",
     };
 

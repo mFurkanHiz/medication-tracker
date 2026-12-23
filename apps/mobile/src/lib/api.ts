@@ -315,6 +315,24 @@ export type WorkspaceResponse = {
 
 export type DoseSource = 'Automatic' | 'SpecificPackage' | 'LooseStock' | 'UntrackedExternal';
 
+/** One active allocation of a recorded dose: a box (with its ordinal) or the loose stock. */
+export type ActivityAllocation = {
+  id: string;
+  packageId: string | null;
+  packageLabel: number | null;
+  quantity: ApiQuantity;
+};
+
+/**
+ * "I actually used Box 2": moves one allocation of a recorded dose to another source.
+ * The server appends a reversal and a re-charge; the total does not change.
+ */
+export type CorrectAllocationRequest = {
+  target: 'SpecificPackage' | 'LooseStock';
+  packageId: string | null;
+  reason: string | null;
+};
+
 /** The server's latest page of what happened: three streams, as the web shows them. */
 export type ActivityResponse = {
   inventory: {
@@ -338,6 +356,12 @@ export type ActivityResponse = {
     occurredAt: string;
     recordedAt: string;
     latenessMinutes: number | null;
+    /**
+     * Where the dose was drawn from: its active allocations, empty for a skipped or
+     * untracked dose. Additive on the wire; an older server omits it, and then no dose
+     * offers a correction.
+     */
+    allocations?: ActivityAllocation[];
   }[];
   allocationCorrections: {
     id: string;
@@ -412,6 +436,33 @@ export type CountRequest = {
   idempotencyKey: string;
   lines: CountLineInput[];
   note?: string | null;
+};
+
+/**
+ * One counted target inside an accepted count. `before` is what the ledger held when the
+ * count was accepted, so a revision is measured against the balance then, not the original.
+ */
+export type CountSessionLine = {
+  id: string;
+  medicationDefinitionId: string;
+  packageId: string | null;
+  /** The box's ordinal, so the sheet can say "Kutu 3". */
+  packageLabel: number | null;
+  before: ApiQuantity;
+  observed: ApiQuantity;
+  adjustment: ApiQuantity;
+};
+
+/** An accepted count, newest first in the server's list — the web's shape. */
+export type CountSession = {
+  id: string;
+  revisionNumber: number;
+  previousBatchId: string | null;
+  acceptedAt: string;
+  accountId: string;
+  /** False once a later revision superseded it: only the newest link may be corrected. */
+  isRevisable: boolean;
+  lines: CountSessionLine[];
 };
 
 /** What the server counted for one person and medicine over a period — the web's shape. */
@@ -597,6 +648,23 @@ export const api = {
       body,
     }),
 
+  /**
+   * Corrects a dose's stock source. A resend after a lost answer is answered as the
+   * correction already made (`replayed`), not refused.
+   */
+  correctAllocation: (
+    config: ApiConfig,
+    household: string,
+    administrationId: string,
+    allocationId: string,
+    body: CorrectAllocationRequest,
+  ) =>
+    request<{ allocationId: string; packageId: string | null; packageLabel: number | null; quantity: ApiQuantity; replayed?: boolean }>(
+      config,
+      `/households/${household}/administrations/${administrationId}/allocations/${allocationId}/correction`,
+      { method: 'POST', body },
+    ),
+
   setPlanPaused: (config: ApiConfig, household: string, planId: string, body: SetPlanPausedRequest) =>
     request<{ versionId: string; versionNumber: number; isPaused: boolean }>(
       config,
@@ -714,6 +782,21 @@ export const api = {
       method: 'POST',
       body,
     }),
+
+  /** The newest accepted counts (the server's default page of 20), for the sheet's past counts. */
+  countSessions: (config: ApiConfig, household: string) =>
+    request<{ sessions: CountSession[] }>(config, `/households/${household}/inventory/count-sessions`),
+
+  /**
+   * Corrects an accepted count with a revision linked to it. The key in the body makes a
+   * resend after a lost answer return the same revision; a replay omits the number.
+   */
+  reviseCount: (config: ApiConfig, household: string, batchId: string, body: CountRequest) =>
+    request<{ batchId: string; revisionNumber?: number; replayed: boolean }>(
+      config,
+      `/households/${household}/inventory/count-sessions/${batchId}/revisions`,
+      { method: 'POST', body },
+    ),
 
   adherenceReport: (config: ApiConfig, household: string, from: string, to: string, timeZoneId: string) =>
     request<AdherenceReport>(

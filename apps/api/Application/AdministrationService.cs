@@ -259,10 +259,20 @@ public static class AdministrationService
     /// really used.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Appends a reversal and a re-charge rather than editing the original entry, so the
     /// medication total is unchanged and the previous answer stays visible in history.
+    /// </para>
+    /// <para>
+    /// A correction sent again after its answer was lost — the phone's queue does that —
+    /// finds its allocation superseded by an active one that already draws from the
+    /// requested source. That is answered as the correction already made, with
+    /// <c>Replayed</c> set and nothing written, rather than refused as "not active". Any
+    /// other superseded allocation (corrected to a different source, or corrected again
+    /// since) is still refused, so a real conflict is shown.
+    /// </para>
     /// </remarks>
-    public static async Task<(CorrectAllocationOutcome Outcome, AllocationCorrectionRefusal Refusal, DoseAllocationView? Result)>
+    public static async Task<(CorrectAllocationOutcome Outcome, AllocationCorrectionRefusal Refusal, DoseAllocationView? Result, bool Replayed)>
         CorrectAllocationAsync(
             MedicationTrackerDbContext db,
             CorrectAllocationCommand command,
@@ -277,18 +287,25 @@ public static class AdministrationService
 
         if (administration is null)
         {
-            return (CorrectAllocationOutcome.AdministrationNotFound, AllocationCorrectionRefusal.None, null);
+            return (CorrectAllocationOutcome.AdministrationNotFound, AllocationCorrectionRefusal.None, null, false);
         }
 
         if (!administration.DrawsFromTrackedInventory)
         {
-            return (CorrectAllocationOutcome.None, AllocationCorrectionRefusal.AdministrationIsUntracked, null);
+            return (CorrectAllocationOutcome.None, AllocationCorrectionRefusal.AdministrationIsUntracked, null, false);
         }
 
         var allocations = await db.AdministrationAllocations
             .Where(allocation => allocation.AdministrationEventId == command.AdministrationEventId
                                  && allocation.HouseholdId == command.HouseholdId)
             .ToListAsync(ct);
+
+        // Before the target is looked up, so a box retired since the first send still
+        // answers the replay instead of a 404.
+        if (await ReplayedCorrectionAsync(db, command, allocations, ct) is { } replayed)
+        {
+            return (CorrectAllocationOutcome.None, AllocationCorrectionRefusal.None, replayed, true);
+        }
 
         var stock = await InventoryReader.LoadAsync(
             db, command.HouseholdId, administration.MedicationDefinitionId, tracked: true, ct);
@@ -298,20 +315,30 @@ public static class AdministrationService
         {
             if (command.TargetPackageId is not { } targetId)
             {
-                return (CorrectAllocationOutcome.PackageNotFound, AllocationCorrectionRefusal.None, null);
+                return (CorrectAllocationOutcome.PackageNotFound, AllocationCorrectionRefusal.None, null, false);
             }
 
             target = stock.CandidateFor(targetId);
             if (target is null)
             {
-                return (CorrectAllocationOutcome.PackageNotFound, AllocationCorrectionRefusal.None, null);
+                return (CorrectAllocationOutcome.PackageNotFound, AllocationCorrectionRefusal.None, null, false);
             }
         }
 
         var targetBalance = target is null ? stock.LooseBalance : stock.BalanceOf(target.PackageId);
 
+        // Each allocation with the state its box is in now, so a dose drawn from a box
+        // retired since is refused rather than credited to a box nobody can use.
+        var states = stock.Packages.ToDictionary(package => package.Id, package => package.State);
         var refusal = AllocationCorrection.TryPlan(
-            allocations.Select(allocation => allocation.ToDomain()).ToList(),
+            allocations
+                .Select(allocation => allocation.ToDomain() with
+                {
+                    SourceState = allocation.PackageId is { } sourceId && states.TryGetValue(sourceId, out var state)
+                        ? state
+                        : null,
+                })
+                .ToList(),
             command.AllocationId,
             target,
             targetBalance,
@@ -320,7 +347,7 @@ public static class AdministrationService
 
         if (refusal != AllocationCorrectionRefusal.None)
         {
-            return (CorrectAllocationOutcome.None, refusal, null);
+            return (CorrectAllocationOutcome.None, refusal, null, false);
         }
 
         var superseded = allocations.Single(allocation => allocation.Id == command.AllocationId);
@@ -394,7 +421,47 @@ public static class AdministrationService
         return (
             CorrectAllocationOutcome.None,
             AllocationCorrectionRefusal.None,
-            new DoseAllocationView(replacement.Id, plan.ToPackageId, ordinal, plan.ConsumeQuantity));
+            new DoseAllocationView(replacement.Id, plan.ToPackageId, ordinal, plan.ConsumeQuantity),
+            false);
+    }
+
+    /// <summary>
+    /// The allocation's active replacement when the correction asked for is already the
+    /// one made: the requested allocation was superseded once, and what superseded it is
+    /// still active and draws from the requested source. Null otherwise.
+    /// </summary>
+    private static async Task<DoseAllocationView?> ReplayedCorrectionAsync(
+        MedicationTrackerDbContext db,
+        CorrectAllocationCommand command,
+        IReadOnlyList<AdministrationAllocation> allocations,
+        CancellationToken ct)
+    {
+        if (command.Target == DoseSourceSelection.SpecificPackage && command.TargetPackageId is null)
+        {
+            return null;
+        }
+
+        var requested = allocations.SingleOrDefault(allocation => allocation.Id == command.AllocationId);
+        if (requested is not { IsActive: false, SupersededByAllocationId: { } replacementId })
+        {
+            return null;
+        }
+
+        var replacement = allocations.SingleOrDefault(allocation => allocation.Id == replacementId);
+        Guid? wanted = command.Target == DoseSourceSelection.SpecificPackage ? command.TargetPackageId : null;
+        if (replacement is not { IsActive: true } || replacement.PackageId != wanted)
+        {
+            return null;
+        }
+
+        int? ordinal = replacement.PackageId is { } packageId
+            ? await db.Packages.AsNoTracking()
+                .Where(package => package.Id == packageId && package.HouseholdId == command.HouseholdId)
+                .Select(package => (int?)package.Ordinal)
+                .SingleOrDefaultAsync(ct)
+            : null;
+
+        return new DoseAllocationView(replacement.Id, replacement.PackageId, ordinal, replacement.Quantity);
     }
 
     private static (RecordDoseRefusal Refusal, ConsumptionPlan? Plan) BuildPlan(

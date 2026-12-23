@@ -229,6 +229,20 @@ public static class WorkspaceEndpoints
                 .Take(ActivityPageSize)
                 .ToListAsync(ct);
 
+            // Each listed dose's active allocations, so a client can correct where a dose was
+            // drawn from. Active only: a superseded allocation leaves the list and its
+            // replacement takes its place, which is how a phone that sent a correction and
+            // lost the answer sees it landed.
+            var administrationIds = administrations.Select(e => e.Id).ToList();
+            var activeAllocations = (await db.AdministrationAllocations.AsNoTracking()
+                    .Where(allocation => allocation.HouseholdId == householdId
+                                         && allocation.IsActive
+                                         && administrationIds.Contains(allocation.AdministrationEventId))
+                    .OrderBy(allocation => allocation.CreatedAt)
+                    .ThenBy(allocation => allocation.Id)
+                    .ToListAsync(ct))
+                .ToLookup(allocation => allocation.AdministrationEventId);
+
             return Results.Ok(new
             {
                 inventory = ledger.Select(entry => new
@@ -261,6 +275,18 @@ public static class WorkspaceEndpoints
                     e.RecordedAt,
                     latenessMinutes = e.LatenessMinutes,
                     e.ActorAccountId,
+
+                    // Always an array; empty for a skipped or untracked dose.
+                    allocations = activeAllocations[e.Id].Select(allocation => new
+                    {
+                        allocation.Id,
+                        allocation.PackageId,
+                        packageLabel = allocation.PackageId is { } packageId
+                                       && ordinals.TryGetValue(packageId, out var allocationOrdinal)
+                            ? allocationOrdinal
+                            : (int?)null,
+                        quantity = InventoryEndpoints.Quantity(allocation.Quantity),
+                    }),
                 }),
 
                 // Rendered as "stock source corrected from Box 1 to Box 2".
@@ -424,6 +450,14 @@ public static class WorkspaceEndpoints
             || request.Lines is null or { Count: 0 or > 200 })
         {
             return ApiResults.Invalid("lines", "invalid");
+        }
+
+        // The note becomes each ledger entry's reason, whose column holds 200 characters.
+        // Refused here rather than failing the insert, which a queued phone count would
+        // retry forever as a server fault.
+        if (request.Note is { Length: > 200 })
+        {
+            return ApiResults.Invalid("note", "too_long");
         }
 
         var observed = new List<(Guid DefinitionId, Guid? PackageId, ExactQuantity Observed)>(request.Lines.Count);

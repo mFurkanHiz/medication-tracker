@@ -1,7 +1,9 @@
 import type {
   AddStockRequest,
+  CorrectAllocationRequest,
   CountLineInput,
   CountRequest,
+  CountSession,
   CreateMedicationRequest,
   CreatePersonRequest,
   CreatePlanRequest,
@@ -37,6 +39,7 @@ export type CommandKind =
   | 'package.lend'
   | 'loan.return'
   | 'inventory.count'
+  | 'inventory.revise'
   | 'person.create'
   | 'person.update'
   | 'person.archive'
@@ -47,7 +50,8 @@ export type CommandKind =
   | 'medication.restore'
   | 'plan.create'
   | 'plan.update'
-  | 'plan.delete';
+  | 'plan.delete'
+  | 'allocation.correct';
 
 export type CommandPayload =
   | { kind: 'plan.pause'; body: SetPlanPausedRequest }
@@ -64,6 +68,8 @@ export type CommandPayload =
   /** `packageId` rides along so the phone can show the box again once the loan is back. */
   | { kind: 'loan.return'; body: { packageId: string } }
   | { kind: 'inventory.count'; body: CountRequest }
+  /** A correction of an accepted count: a new revision linked to it, never an edit of it. */
+  | { kind: 'inventory.revise'; body: CountRequest }
   | { kind: 'person.create'; body: CreatePersonRequest }
   | { kind: 'person.update'; body: { name: string } }
   | { kind: 'person.archive'; body: Record<string, never> }
@@ -74,7 +80,18 @@ export type CommandPayload =
   | { kind: 'medication.restore'; body: Record<string, never> }
   | { kind: 'plan.create'; body: CreatePlanRequest }
   | { kind: 'plan.update'; body: UpdatePlanRequest }
-  | { kind: 'plan.delete'; body: Record<string, never> };
+  | { kind: 'plan.delete'; body: Record<string, never> }
+  | { kind: 'allocation.correct'; body: AllocationCorrectionBody };
+
+/**
+ * A stock-source correction as queued: the server's request, plus the dose it is for
+ * (the route needs it) and the target box's ordinal (so the queue can name it). Both ride
+ * along, like `loan.return`'s box, and are not sent in the body.
+ */
+export type AllocationCorrectionBody = CorrectAllocationRequest & {
+  administrationId: string;
+  packageLabel: number | null;
+};
 
 /** The kinds whose target is a box, for the queue's joins and the Stock screen's badges. */
 export const PACKAGE_COMMAND_KINDS: readonly CommandKind[] = [
@@ -86,7 +103,7 @@ export const PACKAGE_COMMAND_KINDS: readonly CommandKind[] = [
  * tell a second send of these apart from a second decision on its own.
  */
 export const KEYED_BODY_KINDS: readonly CommandKind[] = [
-  'stock.add', 'inventory.count', 'person.create', 'medication.create', 'plan.create',
+  'stock.add', 'inventory.count', 'inventory.revise', 'person.create', 'medication.create', 'plan.create',
 ];
 
 export function carriesKeyInBody(kind: string): boolean {
@@ -126,6 +143,10 @@ export function describeCommand(kind: string, payload: unknown, t: Translate): s
       const lines = Array.isArray(body.lines) ? body.lines.length : 0;
       return `${t('counting')}: ${lines} ${t('countLines')}`;
     }
+    case 'inventory.revise': {
+      const lines = Array.isArray(body.lines) ? body.lines.length : 0;
+      return `${t('countingRevision')}: ${lines} ${t('countLines')}`;
+    }
     // The name travels in the body, so a refused create still says who or what it was
     // once the provisional row is gone from the snapshot.
     case 'person.create':
@@ -152,6 +173,14 @@ export function describeCommand(kind: string, payload: unknown, t: Translate): s
       return `${t('editPlan')} · ${describeSchedule(planShapeOf(body), t)}`;
     case 'plan.delete':
       return t('deletePlan');
+    // The medicine is named by the queue's join; the body says where the dose moves to.
+    case 'allocation.correct':
+      if (body.target === 'LooseStock') {
+        return `${t('correctSource')} · ${t('looseStock')}`;
+      }
+      return typeof body.packageLabel === 'number'
+        ? `${t('correctSource')} · ${t('packageOrdinal')} ${body.packageLabel}`
+        : t('correctSource');
     default:
       return kind;
   }
@@ -326,15 +355,20 @@ export function describeTarget(
 
 export type CountOutcome =
   | { ok: true; lines: CountLineInput[] }
-  | { ok: false; error: 'countingInvalidAmount' | 'countingNothingEntered' };
+  | { ok: false; error: 'countingInvalidAmount' | 'countingNothingEntered' | 'countingNothingChanged' };
 
 /**
  * What was typed on the counting sheet, as the server's lines. Keys are a medicine's id,
  * or `medicine:box` for one box. Blank rows are left alone; one unreadable row refuses
  * the whole count, because a count that quietly dropped a row would write a
  * reconciliation the household did not agree to — the web's rule, kept.
+ *
+ * A correction passes the `seed` it was prefilled with ({@link revisionSeed}). A row still
+ * holding the recorded amount (compared exactly, so `0,5` matches `1/2`) is left out: the
+ * server measures each line against the balance now, so sending it back would undo every
+ * dose recorded since the count and add stock that is not there.
  */
-export function buildCountLines(entries: Record<string, string>): CountOutcome {
+export function buildCountLines(entries: Record<string, string>, seed?: Record<string, string>): CountOutcome {
   const lines: CountLineInput[] = [];
 
   for (const [key, raw] of Object.entries(entries)) {
@@ -347,6 +381,11 @@ export function buildCountLines(entries: Record<string, string>): CountOutcome {
       return { ok: false, error: 'countingInvalidAmount' };
     }
 
+    const recorded = seed?.[key] === undefined ? null : parseQuantity(seed[key]);
+    if (recorded && compareQuantities(recorded, parsed) === 0) {
+      continue;
+    }
+
     const [medicationDefinitionId, packageId] = key.split(':');
     lines.push({
       medicationDefinitionId,
@@ -356,7 +395,98 @@ export function buildCountLines(entries: Record<string, string>): CountOutcome {
     });
   }
 
-  return lines.length === 0 ? { ok: false, error: 'countingNothingEntered' } : { ok: true, lines };
+  if (lines.length === 0) {
+    return { ok: false, error: seed ? 'countingNothingChanged' : 'countingNothingEntered' };
+  }
+
+  return { ok: true, lines };
+}
+
+/** A medicine as the counting sheet shows it: its id and its boxes' states. */
+export type CountableRow = { id: string; packages: readonly { id: string; state: string }[] };
+
+export type RevisionSeed = {
+  /** The sheet's entries, keyed as {@link buildCountLines} reads them. */
+  entries: Record<string, string>;
+  /** The medicines the correction counts box by box. */
+  byPackage: Record<string, boolean>;
+  /** How many of the count's rows cannot be counted any more, and were left out. */
+  dropped: number;
+};
+
+/**
+ * A correction's first state: the recorded count, prefilled as exact text (so 1/2 goes
+ * back as 1/2), because a correction is usually a small change to it.
+ *
+ * Only what the sheet shows is prefilled, so no hidden number can be sent: a box line
+ * only while the medicine is listed and the box is still sealed or opened, and a
+ * whole-medicine line only when the same count holds no box line for that medicine (the
+ * sheet then counts it box by box and hides the whole field). Everything else is
+ * counted in `dropped` and the sheet says so.
+ */
+export function revisionSeed(session: Pick<CountSession, 'lines'>, rows: readonly CountableRow[]): RevisionSeed {
+  const entries: Record<string, string> = {};
+  const byPackage: Record<string, boolean> = {};
+  let dropped = 0;
+
+  const listed = new Map(rows.map((row) => [row.id, row]));
+
+  for (const line of session.lines) {
+    if (!line.packageId) {
+      continue;
+    }
+
+    const box = listed.get(line.medicationDefinitionId)?.packages.find((candidate) => candidate.id === line.packageId);
+    if (box && (box.state === 'Sealed' || box.state === 'Opened')) {
+      entries[`${line.medicationDefinitionId}:${line.packageId}`] = quantityInputText(line.observed);
+      byPackage[line.medicationDefinitionId] = true;
+    } else {
+      dropped += 1;
+    }
+  }
+
+  for (const line of session.lines) {
+    if (line.packageId) {
+      continue;
+    }
+
+    if (listed.has(line.medicationDefinitionId) && byPackage[line.medicationDefinitionId] !== true) {
+      entries[line.medicationDefinitionId] = quantityInputText(line.observed);
+    } else {
+      dropped += 1;
+    }
+  }
+
+  return { entries, byPackage, dropped };
+}
+
+/**
+ * The counting form as "Cancel the correction" leaves it: nothing typed, no box-by-box
+ * switch, nothing prefilled, and no note — a note written for a correction must not end up
+ * as the reason on an ordinary count's ledger entries. The web's reset clears the same.
+ */
+export function clearedCountForm(): {
+  entries: Record<string, string>;
+  byPackage: Record<string, boolean>;
+  seed: Record<string, string>;
+  dropped: number;
+  note: string;
+} {
+  return { entries: {}, byPackage: {}, seed: {}, dropped: 0, note: '' };
+}
+
+/** How a counted row differed from the record: "matched", or the signed difference, in the web's tones. */
+export function describeDelta(
+  adjustment: Quantity,
+  t: Translate,
+): { tone: 'positive' | 'warning'; text: string } {
+  if (adjustment.numerator === 0) {
+    return { tone: 'positive', text: t('countingMatched') };
+  }
+
+  return adjustment.numerator > 0
+    ? { tone: 'positive', text: `${t('countingDelta')}: +${formatQuantity(adjustment)}` }
+    : { tone: 'warning', text: `${t('countingDelta')}: ${formatQuantity(adjustment)}` };
 }
 
 /** A calendar day typed as `YYYY-MM-DD` and real: 2026-02-30 is not a day. */
@@ -382,6 +512,87 @@ export function alreadyDone(kind: string, code: string): boolean {
     (kind === 'package.reinstate' && code === 'package_not_retired') ||
     (kind === 'loan.return' && code === 'already_returned')
   );
+}
+
+/**
+ * The allocations of a dose that a correction may move: those drawn from the loose stock
+ * or from a box still sealed or opened. One from a box disposed, lost or archived since is
+ * left out, as the server refuses it (`source_retired`) — so the phone never queues a
+ * correction whose local effect it would have to skip.
+ */
+export function correctableAllocations<T extends { sourceInUse: boolean }>(allocations: readonly T[]): T[] {
+  return allocations.filter((allocation) => allocation.sourceInUse);
+}
+
+/**
+ * Whether History offers to correct where a recorded dose was drawn from: a dose that drew
+ * on tracked stock and has an allocation listed that may still be moved
+ * ({@link correctableAllocations}), with no correction of it waiting to sync (a pending
+ * allocation has no server id to correct yet).
+ */
+export function canCorrectSource(row: {
+  stockSource: string;
+  outcome: string;
+  medicationId: string | null;
+  allocations: readonly { id: string; sourceInUse: boolean }[];
+  correctionPending: boolean;
+}): boolean {
+  return (
+    row.stockSource === 'TrackedInventory' &&
+    row.outcome !== 'Skipped' &&
+    row.medicationId !== null &&
+    correctableAllocations(row.allocations).length > 0 &&
+    !row.correctionPending &&
+    row.allocations.every((allocation) => !allocation.id.startsWith('pending:'))
+  );
+}
+
+/**
+ * The ledger's reason column: the server writes a correction's reason and a count's note
+ * to it, and refuses either when longer.
+ */
+export const LEDGER_REASON_MAX = 200;
+
+export type CorrectionChoice = 'SpecificPackage' | 'LooseStock';
+
+export type CorrectionOutcome =
+  | { ok: true; body: CorrectAllocationRequest }
+  | { ok: false; error: MessageKey };
+
+/**
+ * The correction sheet as the server's request, refusing what the server would refuse so
+ * the person hears it now: a box must be chosen and be one the dose may draw from, the
+ * source must change, and the target must hold the whole amount (compared exactly) — a
+ * correction never makes stock negative. The reason is trimmed and sent blank as null.
+ */
+export function buildCorrection(
+  allocation: { packageId: string | null; quantity: Quantity },
+  choice: CorrectionChoice,
+  packageId: string | null,
+  reason: string,
+  targets: { boxes: readonly { id: string; remaining: Quantity }[]; loose: Quantity },
+): CorrectionOutcome {
+  if (choice === 'SpecificPackage' && packageId === null) {
+    return { ok: false, error: 'errorPackageNotFound' };
+  }
+
+  const to = choice === 'LooseStock' ? null : packageId;
+  if (to === allocation.packageId) {
+    return { ok: false, error: 'errorSameSource' };
+  }
+
+  const box = to === null ? null : targets.boxes.find((candidate) => candidate.id === to);
+  if (to !== null && !box) {
+    return { ok: false, error: 'errorTargetNotEligible' };
+  }
+
+  const balance = box ? box.remaining : targets.loose;
+  if (compareQuantities(balance, allocation.quantity) < 0) {
+    return { ok: false, error: 'errorTargetInsufficientStock' };
+  }
+
+  const trimmed = reason.trim().slice(0, LEDGER_REASON_MAX).trim();
+  return { ok: true, body: { target: choice, packageId: to, reason: trimmed === '' ? null : trimmed } };
 }
 
 /** The server's `PharmaceuticalForm` names, in the web's order. */

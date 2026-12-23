@@ -168,6 +168,48 @@ public sealed class AllocationCorrectionTests
         Assert.Equal(AllocationCorrectionRefusal.TargetNotEligible, refusal);
     }
 
+    [Theory]
+    [InlineData(PackageState.Disposed)]
+    [InlineData(PackageState.Lost)]
+    [InlineData(PackageState.Archived)]
+    public void A_dose_drawn_from_a_box_retired_since_cannot_be_corrected(PackageState state)
+    {
+        // Retiring the box wrote off what it held. Crediting the dose back to it would put
+        // that amount in a box nobody can use while the total still counts it.
+        var charged = new ActiveAllocation(Guid.NewGuid(), Guid.NewGuid(), ExactQuantity.One, IsActive: true, SourceState: state);
+        var target = Package(2, PackageState.Opened, 20);
+
+        var refusal = AllocationCorrection.TryPlan(
+            [charged],
+            charged.AllocationId,
+            target,
+            new ExactQuantity(20),
+            null,
+            out var plan);
+
+        Assert.Equal(AllocationCorrectionRefusal.SourceRetired, refusal);
+        Assert.Null(plan);
+    }
+
+    [Theory]
+    [InlineData(PackageState.Sealed)]
+    [InlineData(PackageState.Opened)]
+    public void A_dose_drawn_from_a_box_still_in_use_can_be_corrected(PackageState state)
+    {
+        var charged = new ActiveAllocation(Guid.NewGuid(), Guid.NewGuid(), ExactQuantity.One, IsActive: true, SourceState: state);
+        var target = Package(2, PackageState.Opened, 20);
+
+        var refusal = AllocationCorrection.TryPlan(
+            [charged],
+            charged.AllocationId,
+            target,
+            new ExactQuantity(20),
+            null,
+            out _);
+
+        Assert.Equal(AllocationCorrectionRefusal.None, refusal);
+    }
+
     [Fact]
     public void A_correction_onto_a_package_held_by_another_person_is_refused()
     {

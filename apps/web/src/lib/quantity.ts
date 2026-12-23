@@ -62,6 +62,31 @@ export function formatQuantity(value: Quantity | null | undefined): string {
 }
 
 /**
+ * An exact amount as a person would type it back: `20`, `1/2`, `1 2/5`.
+ *
+ * Editable fields are seeded with this rather than with {@link formatQuantity}, whose
+ * `½` and `12/5` (for 7/5) {@link parseQuantity} cannot read back as the same amount: the
+ * first blocked the save, the second saved a different number without a word. The phone
+ * has the same function (`apps/mobile/src/lib/commands.ts`).
+ */
+export function quantityInputText(value: { numerator: number; denominator: number }): string {
+  // Reduced first, for the reason formatQuantity gives: an unreduced 4/2 would otherwise
+  // be written as "2 0/2".
+  const { numerator, denominator } = reduce(value.numerator, value.denominator);
+
+  if (denominator === 1) {
+    return String(numerator);
+  }
+
+  const sign = numerator < 0 ? '-' : '';
+  const magnitude = Math.abs(numerator);
+  const whole = Math.floor(magnitude / denominator);
+  const remainder = magnitude % denominator;
+
+  return whole === 0 ? `${sign}${remainder}/${denominator}` : `${sign}${whole} ${remainder}/${denominator}`;
+}
+
+/**
  * Parses what a user typed into an exact pair: `2`, `1.5`, `3/2`, `1 1/2`, `0,5`.
  *
  * Decimal input is converted through its digits rather than through a float, so

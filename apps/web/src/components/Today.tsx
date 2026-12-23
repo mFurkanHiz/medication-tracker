@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useNow } from '@/lib/use-now';
 import { cautionList, enumKey, useLocale, describeError } from '@/lib/i18n';
-import { formatQuantity, parseQuantity } from '@/lib/quantity';
+import { formatQuantity, parseQuantity, quantityInputText } from '@/lib/quantity';
 import type { AllocationDetail, DoseSource, DueDose, Today as TodayModel, Workspace } from '@/lib/types';
 import {
   Advanced, Badge, Button, Card, CautionPanel, Dialog, EmptyState, Field, Input, Notice, Select, Spinner,
@@ -298,7 +298,7 @@ function AdvancedDoseDialog({ household, dose, onClose, onRecorded }: {
   const { t } = useLocale();
   const [source, setSource] = useState<DoseSource>('Automatic');
   const [packageId, setPackageId] = useState('');
-  const [amount, setAmount] = useState(formatQuantity(dose.dose));
+  const [amount, setAmount] = useState(quantityInputText(dose.dose));
   const [outcome, setOutcome] = useState<'Taken' | 'PartialDose' | 'ExtraDose'>('Taken');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);

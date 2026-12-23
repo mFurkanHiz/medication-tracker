@@ -26,6 +26,12 @@ function repositoryVersion(): string {
 
 const nextConfig: NextConfig = {
   output: 'export',
+  // Next 16.4+ writes "upgrade reminders" into AGENTS.md and, under a coding agent, can stop
+  // `next build` on an advisory. Upgrades here go through Dependabot and a reviewed PR, and
+  // AGENTS.md holds only instructions the project chose, so the reminders stay off.
+  experimental: {
+    agentUpgrade: false,
+  },
   env: {
     NEXT_PUBLIC_APP_VERSION: repositoryVersion(),
     NEXT_PUBLIC_GIT_SHA: process.env.GIT_SHA ?? '',

@@ -1,10 +1,17 @@
 # Medication Tracker agent guide
 
+## Starting a session
+
+1. Read the owner's start card in Notion ("Başlangıç Kartı", in Common Documents). It holds the rules shared by every project. If this file disagrees with it, the card wins.
+2. Read the Medication Tracker page in Notion: the handover card at the top, the summary, and what is done and next.
+3. Only when taking the project over from another session: the history and follow-up subpage, if there is one, and the latest handover note.
+
 ## Scope and isolation
 
 - Work only inside this repository unless the user explicitly authorizes another target.
 - Do not read or change sibling repositories by default.
-- Do not change VPS services, GitHub settings, Notion records, DNS, or secrets unless the current request explicitly includes that action.
+- Do not change VPS services, GitHub settings, DNS, or secrets unless the current request explicitly includes that action.
+- Keep this project's own Notion records current, as the start card describes. Do not change another project's records.
 - Treat `PROJECT.md` and `docs/` as the durable project context. Record material decisions as ADRs.
 
 ## V1 execution contract
